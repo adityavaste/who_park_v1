@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 
-const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://whopark.in';
+const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://app.whopark.in';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

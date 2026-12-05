@@ -35,3 +35,22 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 # who_park_v1
+
+
+
+curl -L -X POST "https://script.google.com/macros/s/AKfycbxNvw8aUwV8kYMsFGFHKfa3GeAONN8s50mFZwYc-wvsb5J1KmFF2F9zVZDlbuC1mxYhlQ/exec" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "orderId": "order_test_12345",
+    "paymentId": "pay_test_67890",
+    "userEmail": "test@whopark.in",
+    "plan": "WHO PARK Plus + Sticker",
+    "amount": 299,
+    "vehiclePlate": "MH 12 AB 1234",
+    "receiverName": "Aditya Vaste",
+    "mobileNumber": "9876543210",
+    "pincode": "411028",
+    "address": "Flat 101, Ratan Neptune, Hadapsar",
+    "city": "Pune",
+    "state": "Maharashtra"
+  }'
