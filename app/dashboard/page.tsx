@@ -1478,6 +1478,10 @@ export default function DashboardPage() {
           <Link href="/delete-account" className="hover:text-neutral-950 underline">
             Delete Account
           </Link>
+          <span>•</span>
+          <Link href="/contact" className="hover:text-neutral-950 underline">
+            Contact Us
+          </Link>
         </footer>
     </main>
   );

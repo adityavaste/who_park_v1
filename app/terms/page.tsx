@@ -93,10 +93,10 @@ export default function TermsOfServicePage() {
             <p className="text-neutral-700">
               Questions regarding these terms may be sent to{' '}
               <a
-                href="mailto:support@whopark.in"
+                href="mailto:whoparkindia@gmail.com"
                 className="underline font-bold text-neutral-950"
               >
-                support@whopark.in
+                whoparkindia@gmail.com
               </a>
               .
             </p>

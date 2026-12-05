@@ -31,7 +31,7 @@ export default function RefundPolicyPage() {
           <strong>Returns & Replacements:</strong> Because stickers are custom-printed with your unique
           vehicle QR slug, returns are accepted only if the product arrives damaged, defective, or with
           an unreadable print. Please share an unboxing photo/video within <strong>48 hours</strong> of
-          delivery at <strong>support@whopark.in</strong> for a free replacement or refund.
+          delivery at <strong>whoparkindia@gmail.com</strong> for a free replacement or refund.
         </li>
       </ul>
 
