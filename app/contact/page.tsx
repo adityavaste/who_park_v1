@@ -19,7 +19,7 @@ export default function ContactPage() {
         <p>
           <strong>Support Email:</strong>{' '}
           <a href="mailto:support@whopark.in" className="underline font-bold">
-            support@whopark.in
+           whoparkindia@gmail.com
           </a>
         </p>
         <p>
