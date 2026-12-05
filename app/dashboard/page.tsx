@@ -88,6 +88,11 @@ export default function DashboardPage() {
   const [notifyOwnerToo, setNotifyOwnerToo] = useState(false);
   const [savingShare, setSavingShare] = useState(false);
 
+  // Account Deletion States (Play Store Policy Compliance)
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
   // Anonymous WebRTC Call States & Refs
   const [incomingCall, setIncomingCall] = useState<IncomingCallItem | null>(null);
   const [ownerCallStatus, setOwnerCallStatus] = useState<'IDLE' | 'RINGING' | 'CONNECTED'>('IDLE');
@@ -590,6 +595,32 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleDeleteAccount() {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setIsDeletingAccount(true);
+    try {
+      const res = await fetch('/api/auth/delete-account', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to delete account');
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('whopark_token');
+        sessionStorage.setItem('just_logged_out', '1');
+        window.location.href = '/';
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Error deleting account');
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  }
+
   async function handleOpenAddVehicle() {
     const currentOwnedCount =
       userInfo?.ownedVehiclesCount ??
@@ -733,9 +764,11 @@ export default function DashboardPage() {
         {/* Clean Top Header Bar */}
         <nav className="flex items-center justify-between bg-white border-2 border-neutral-950 px-4 py-3 rounded-2xl shadow-[4px_4px_0px_#0a0a0a] mb-6">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center font-black text-base">
-              W
-            </div>
+            <img
+              src="/icon-192.png"
+              alt="WHO PARK"
+              className="w-9 h-9 rounded-xl border-2 border-neutral-950 object-cover"
+            />
             <span className="font-black text-lg tracking-tight">
               WHO<span className="text-yellow-500">PARK</span>
             </span>
@@ -1292,6 +1325,52 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-neutral-950 shadow-[8px_8px_0px_#e11d48]">
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="text-xl font-black text-rose-700">Delete Account?</h3>
+              <span className="w-9 h-9 rounded-xl bg-rose-100 border-2 border-rose-600 flex items-center justify-center text-lg">
+                ⚠️
+              </span>
+            </div>
+            <p className="text-xs text-neutral-600 font-medium mt-1 mb-4">
+              This will permanently delete your account, all registered vehicles, QR stickers, and active plan. This action cannot be undone.
+            </p>
+
+            <label className="block text-xs font-bold text-neutral-700 mb-1">
+              Type <span className="font-mono font-black text-neutral-950">DELETE</span> to confirm:
+            </label>
+            <input
+              type="text"
+              placeholder="DELETE"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              className="w-full bg-white text-neutral-950 border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-mono font-black focus:outline-none focus:bg-rose-50"
+            />
+
+            <div className="pt-4 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                className="flex-1 bg-white hover:bg-neutral-100 text-neutral-950 font-bold py-3 rounded-xl border-2 border-neutral-950 text-sm transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE' || isDeletingAccount}
+                onClick={handleDeleteAccount}
+                className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-black py-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] text-sm transition"
+              >
+                {isDeletingAccount ? 'Deleting...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Fullscreen QR Scanner */}
       <QrScannerModal
         isOpen={isScannerOpen}
@@ -1381,8 +1460,25 @@ export default function DashboardPage() {
               </button>
             </div>
           </div>
+          
         </div>
+        
       )}
+
+      {/* Legal & Play Store Compliance Links */}
+        <footer className="mt-8 pb-4 flex flex-wrap items-center justify-center gap-4 text-xs font-bold text-neutral-500">
+          <Link href="/privacy" className="hover:text-neutral-950 underline">
+            Privacy Policy
+          </Link>
+          <span>•</span>
+          <Link href="/terms" className="hover:text-neutral-950 underline">
+            Terms of Service
+          </Link>
+          <span>•</span>
+          <Link href="/delete-account" className="hover:text-neutral-950 underline">
+            Delete Account
+          </Link>
+        </footer>
     </main>
   );
 }

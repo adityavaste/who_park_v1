@@ -2,73 +2,118 @@
 'use client';
 
 import { useState } from 'react';
-import LegalLayout from '@/components/LegalLayout';
+import Link from 'next/link';
 
-export default function DeleteAccountPage() {
-  const [email, setEmail] = useState('');
-  const [plate, setPlate] = useState('');
-  const [submitted, setSubmitted] = useState(false);
+export default function DeleteAccountPublicPage() {
+  const [confirmText, setConfirmText] = useState('');
+  const [status, setStatus] = useState<'IDLE' | 'LOADING' | 'DONE' | 'UNAUTH' | 'ERROR'>('IDLE');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
+  async function handleDelete() {
+    if (confirmText.trim().toUpperCase() !== 'DELETE') return;
+    setStatus('LOADING');
+    setErrorMsg('');
+
+    try {
+      const token =
+        typeof window !== 'undefined' ? localStorage.getItem('whopark_token') : null;
+
+      const res = await fetch('/api/auth/delete-account', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+
+      if (res.status === 401) {
+        setStatus('UNAUTH');
+        return;
+      }
+
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Could not delete account');
+        setStatus('ERROR');
+        return;
+      }
+
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('whopark_token');
+      }
+      setStatus('DONE');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Network error');
+      setStatus('ERROR');
+    }
   }
 
   return (
-    <LegalLayout title="Account & Data Deletion Request">
-      <p>
-        You have complete control over your <strong>WHO PARK</strong> account and vehicle data. Deleting
-        your account permanently removes your profile, registered vehicles, QR sticker mappings, push
-        notification tokens, and alert history within <strong>7 days</strong>.
-      </p>
-
-      <h2 className="text-lg font-black text-neutral-950 pt-2">Option 1: Instant Deletion Inside the App</h2>
-      <ol className="list-decimal pl-5 space-y-1">
-        <li>Open the <strong>WHO PARK</strong> app or visit <strong>whopark.in/dashboard</strong>.</li>
-        <li>Sign in with your registered Google account.</li>
-        <li>Tap <strong>Delete Account</strong> in your profile settings to erase all data immediately.</li>
-      </ol>
-
-      <h2 className="text-lg font-black text-neutral-950 pt-2">Option 2: Request Deletion via Web Form</h2>
-      {submitted ? (
-        <div className="bg-emerald-100 border-2 border-neutral-950 rounded-2xl p-4 font-bold text-neutral-950">
-          ✅ Deletion request received for <strong>{email}</strong>. Your account, vehicles, and QR
-          tags will be permanently erased within 48 hours, and a confirmation email will be sent.
+    <main className="min-h-screen bg-[#FFFDF2] text-neutral-950 py-12 px-4 flex items-center justify-center">
+      <div className="max-w-lg w-full bg-white border-2 border-neutral-950 rounded-3xl p-6 sm:p-8 shadow-[6px_6px_0px_#0a0a0a]">
+        <div className="flex items-center gap-2.5 mb-5">
+          <div className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center font-black">
+            W
+          </div>
+          <span className="font-black text-lg">WHO PARK — Account & Data Deletion</span>
         </div>
-      ) : (
-        <form
-          onSubmit={handleSubmit}
-          className="bg-[#FFFDF0] border-2 border-neutral-950 rounded-2xl p-5 space-y-4"
-        >
-          <div>
-            <label className="block text-xs font-bold mb-1">Registered Google Email *</label>
-            <input
-              type="email"
-              required
-              placeholder="you@gmail.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-white border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-medium"
-            />
+
+        {status === 'DONE' ? (
+          <div className="bg-emerald-50 border-2 border-emerald-700 rounded-2xl p-4 text-sm font-bold text-emerald-900">
+            Your WHO PARK account, registered vehicles, QR stickers, and push notification tokens have been permanently deleted.
           </div>
-          <div>
-            <label className="block text-xs font-bold mb-1">Registered Vehicle Plate (Optional)</label>
-            <input
-              type="text"
-              placeholder="MH 12 AB 1234"
-              value={plate}
-              onChange={(e) => setPlate(e.target.value.toUpperCase())}
-              className="w-full bg-white border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold"
-            />
-          </div>
-          <button
-            type="submit"
-            className="bg-rose-500 hover:bg-rose-600 text-white font-black text-xs px-5 py-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a]"
-          >
-            Submit Account Deletion Request
-          </button>
-        </form>
-      )}
-    </LegalLayout>
+        ) : (
+          <>
+            <p className="text-sm text-neutral-700 font-medium leading-relaxed">
+              Deleting your WHO PARK account permanently removes your profile, registered vehicle plate numbers, QR stickers, shared driver access, and push notification subscriptions. This action cannot be undone.
+            </p>
+
+            {status === 'UNAUTH' && (
+              <div className="mt-4 bg-yellow-100 border-2 border-neutral-950 rounded-2xl p-4 text-xs font-bold">
+                Please{' '}
+                <Link href="/login" className="underline text-neutral-950">
+                  sign in to your account first
+                </Link>{' '}
+                to verify ownership, then return to this page to complete deletion.
+              </div>
+            )}
+
+            {status === 'ERROR' && (
+              <div className="mt-4 bg-rose-50 border-2 border-rose-600 rounded-2xl p-3 text-xs font-bold text-rose-700">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="mt-5">
+              <label className="block text-xs font-bold text-neutral-700 mb-1.5">
+                Type <span className="font-mono font-black">DELETE</span> to permanently delete your account:
+              </label>
+              <input
+                type="text"
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="w-full border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-mono font-black focus:outline-none focus:bg-yellow-50"
+              />
+            </div>
+
+            <div className="mt-5 flex items-center gap-3">
+              <Link
+                href="/dashboard"
+                className="flex-1 text-center bg-white hover:bg-neutral-100 border-2 border-neutral-950 font-bold text-xs py-3 rounded-xl"
+              >
+                Cancel
+              </Link>
+              <button
+                type="button"
+                disabled={confirmText.trim().toUpperCase() !== 'DELETE' || status === 'LOADING'}
+                onClick={handleDelete}
+                className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-black text-xs py-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] transition"
+              >
+                {status === 'LOADING' ? 'Deleting...' : 'Delete My Account'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </main>
   );
 }
