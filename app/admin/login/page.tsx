@@ -1,7 +1,7 @@
-// src/app/admin/login/page.tsx
+// app/admin/login/page.tsx
 'use client';
 
-import { useState } from 'react';
+import { useState, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
 
 export default function AdminLoginPage() {
@@ -11,7 +11,7 @@ export default function AdminLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  async function handleAdminLogin(e: React.FormEvent) {
+  async function handleAdminLogin(e: SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
     setLoading(true);
@@ -30,8 +30,8 @@ export default function AdminLoginPage() {
       }
 
       router.replace('/admin');
-    } catch (err: any) {
-      setError(err.message || 'Invalid credentials.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Invalid credentials.');
       setLoading(false);
     }
   }
@@ -59,10 +59,14 @@ export default function AdminLoginPage() {
 
         <form onSubmit={handleAdminLogin} className="space-y-4">
           <div>
-            <label className="block text-xs font-black uppercase mb-1">
+            <label
+              htmlFor="admin-id"
+              className="block text-xs font-black uppercase mb-1"
+            >
               Admin ID
             </label>
             <input
+              id="admin-id"
               type="text"
               required
               autoComplete="username"
@@ -74,10 +78,14 @@ export default function AdminLoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-black uppercase mb-1">
+            <label
+              htmlFor="admin-password"
+              className="block text-xs font-black uppercase mb-1"
+            >
               Password
             </label>
             <input
+              id="admin-password"
               type="password"
               required
               autoComplete="current-password"

@@ -1,4 +1,4 @@
-// src/app/api/owner/claim-sticker/route.ts
+// app/api/owner/claim-sticker/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { db } from '@/db';
@@ -13,12 +13,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { tagSlug, plateNumber, makeModel, emergencyContact } = await req.json();
+    const body = await req.json();
+    const tagSlug = String(body.tagSlug || '').trim();
+    const label = String(body.makeModel || body.label || '').trim();
+    const emergencyContact = body.emergencyContact
+      ? String(body.emergencyContact).trim()
+      : null;
 
-    const cleanPlate = (plateNumber || '').toUpperCase().replace(/\s+/g, ' ').trim();
-    if (!tagSlug || cleanPlate.length < 4) {
+    if (!tagSlug || !label) {
       return NextResponse.json(
-        { error: 'Valid sticker ID and vehicle number are required.' },
+        { error: 'Sticker ID and vehicle nickname are required.' },
         { status: 400 }
       );
     }
@@ -37,7 +41,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Check user's active plan & vehicle limit
+    // 2. Check user's active plan & sticker quota
     const [currentUser] = await db
       .select({ plan: users.plan, planExpiresAt: users.planExpiresAt })
       .from(users)
@@ -55,48 +59,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Check if user already registered this plate number or create new vehicle
-    let [vehicle] = await db
-      .select()
+    const existingVehicles = await db
+      .select({ id: vehicles.id })
       .from(vehicles)
-      .where(eq(vehicles.plateNumber, cleanPlate))
-      .limit(1);
+      .where(eq(vehicles.userId, session.userId));
 
-    if (vehicle && vehicle.userId !== session.userId) {
+    if (existingVehicles.length >= maxAllowed) {
       return NextResponse.json(
-        { error: 'This vehicle number is already linked to another account.' },
-        { status: 409 }
+        {
+          error: `Your current plan allows up to ${maxAllowed} sticker(s). Upgrade your plan to add more!`,
+          upgradeRequired: true,
+        },
+        { status: 403 }
       );
     }
 
-    if (!vehicle) {
-      const existingVehicles = await db
-        .select({ id: vehicles.id })
-        .from(vehicles)
-        .where(eq(vehicles.userId, session.userId));
+    // 3. Create plate-free vehicle sticker record & bind to the pre-printed QR tag
+    const nonPiiTagRef = `TAG-${tagSlug.toUpperCase()}`;
 
-      if (existingVehicles.length >= maxAllowed) {
-        return NextResponse.json(
-          {
-            error: `Your current plan allows up to ${maxAllowed} vehicle(s). Upgrade your plan to add more!`,
-            upgradeRequired: true,
-          },
-          { status: 403 }
-        );
-      }
+    const [vehicle] = await db
+      .insert(vehicles)
+      .values({
+        userId: session.userId,
+        plateNumber: nonPiiTagRef,
+        makeModel: label,
+        emergencyContact,
+      })
+      .returning();
 
-      [vehicle] = await db
-        .insert(vehicles)
-        .values({
-          userId: session.userId,
-          plateNumber: cleanPlate,
-          makeModel: makeModel?.trim() || null,
-          emergencyContact: emergencyContact?.trim() || null,
-        })
-        .returning();
-    }
-
-    // 4. Link the pre-printed QR tag to this vehicle
     await db
       .update(qrTags)
       .set({
@@ -110,10 +100,10 @@ export async function POST(req: NextRequest) {
       vehicle,
       tagSlug,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[CLAIM STICKER ERROR]', err);
     return NextResponse.json(
-      { error: err?.message || 'Could not activate sticker.' },
+      { error: err instanceof Error ? err.message : 'Could not activate sticker.' },
       { status: 500 }
     );
   }

@@ -5,6 +5,12 @@ import { vehicles, vehicleMembers, users } from '@/db/schema';
 import { and, eq, sql } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
 
+const SAFE_EMAIL_REGEX = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+
+function isValidEmail(email: string): boolean {
+  return email.length > 0 && email.length <= 254 && SAFE_EMAIL_REGEX.test(email);
+}
+
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ vehicleId: string }> }
@@ -19,7 +25,7 @@ export async function POST(
     const { memberEmail, notifyOwnerToo = false } = await req.json();
 
     const normalizedEmail = String(memberEmail || '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    if (!isValidEmail(normalizedEmail)) {
       return NextResponse.json(
         { error: 'Please enter a valid Google email address.' },
         { status: 400 }
@@ -63,9 +69,9 @@ export async function POST(
       .returning();
 
     return NextResponse.json({ success: true, share: created });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { error: err?.message || 'Failed to assign email to sticker' },
+      { error: err instanceof Error ? err.message : 'Failed to assign email to sticker' },
       { status: 500 }
     );
   }
@@ -98,9 +104,9 @@ export async function DELETE(
       .where(eq(vehicleMembers.vehicleId, vehicleId));
 
     return NextResponse.json({ success: true });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { error: err?.message || 'Failed to remove shared access' },
+      { error: err instanceof Error ? err.message : 'Failed to remove shared access' },
       { status: 500 }
     );
   }

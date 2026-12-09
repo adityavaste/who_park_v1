@@ -13,9 +13,11 @@ import { createCallerConnection } from '@/lib/webrtcCall';
 import PostAlertGrowthCard from '@/components/PostAlertGrowthCard';
 
 type VehicleData = {
-  plateNumber: string;
+  plateNumber?: string | null;
   makeModel: string | null;
 };
+
+type CallerCallState = 'IDLE' | 'RINGING' | 'CONNECTED';
 
 const MAX_CALLS_PER_DAY = 3;
 const MAX_CALL_DURATION_SECONDS = 180; // 3 minutes
@@ -25,13 +27,25 @@ function getTodayIstKey() {
 }
 
 function getOrCreateDeviceId() {
-  if (typeof window === 'undefined') return '';
+  if (globalThis.window === undefined) return '';
   let id = localStorage.getItem('whopark_device_id');
   if (!id) {
     id = crypto.randomUUID();
     localStorage.setItem('whopark_device_id', id);
   }
   return id;
+}
+
+function formatCountdown(totalSecs: number) {
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function getVehicleDisplayTitle(vehicle: VehicleData | null, slug: string): string {
+  const label = vehicle?.makeModel?.trim();
+  if (label) return label;
+  return slug ? `Smart Tag #${slug.toUpperCase()}` : 'Parked Vehicle Owner';
 }
 
 function ScannerContent() {
@@ -59,7 +73,7 @@ function ScannerContent() {
   const [callNotice, setCallNotice] = useState<string | null>(null);
 
   // Anonymous WebRTC Call states & refs
-  const [callState, setCallState] = useState<'IDLE' | 'RINGING' | 'CONNECTED'>('IDLE');
+  const [callState, setCallState] = useState<CallerCallState>('IDLE');
   const [activeCallId, setActiveCallId] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(false);
@@ -121,7 +135,7 @@ function ScannerContent() {
   async function handleStartAnonymousCall() {
     if (callLockedToday || callsUsedToday >= MAX_CALLS_PER_DAY) {
       setCallLockedToday(true);
-      setError('Daily call limit reached (3/3 calls used today for this vehicle).');
+      setError('Daily call limit reached (3/3 calls used today for this sticker).');
       return;
     }
 
@@ -189,12 +203,14 @@ function ScannerContent() {
       }
 
       setActiveCallId(data.callId);
-    } catch (err: any) {
+    } catch (err: unknown) {
       cleanupCallAudio();
+      const isDenied = err instanceof Error && err.name === 'NotAllowedError';
+      const fallbackMsg = err instanceof Error ? err.message : 'Call failed';
       setError(
-        err?.name === 'NotAllowedError'
+        isDenied
           ? 'Microphone permission is required to make an anonymous voice call.'
-          : err?.message || 'Call failed'
+          : fallbackMsg
       );
     }
   }
@@ -346,7 +362,7 @@ function ScannerContent() {
     return () => clearInterval(timer);
   }, [cooldownSeconds, slug]);
 
-  // Fetch vehicle with 8s timeout so it never hangs on "Finding Car..."
+  // Fetch vehicle with 8s timeout so it never hangs
   useEffect(() => {
     if (!slug) {
       setError('Invalid or missing sticker link.');
@@ -369,18 +385,18 @@ function ScannerContent() {
         }
         const data = await res.json();
         if (data.unclaimed) {
-          window.location.replace(`/claim/${slug}`);
+          globalThis.location.replace(`/claim/${slug}`);
           return;
         }
         if (!data.vehicle) {
-          throw new Error('Vehicle details could not be loaded.');
+          throw new Error('Sticker details could not be loaded.');
         }
         setVehicle(data.vehicle);
-      } catch (err: any) {
-        if (err?.name === 'AbortError') {
-          setError('Network timed out while finding car. Please check your connection and try again.');
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          setError('Network timed out while finding sticker. Please check your connection and try again.');
         } else {
-          setError(err.message || 'Could not load car details.');
+          setError(err instanceof Error ? err.message : 'Could not load sticker details.');
         }
       } finally {
         clearTimeout(timeoutId);
@@ -443,26 +459,20 @@ function ScannerContent() {
         setRemainingToday(data.remainingDailyPings);
       }
 
-      setAlertSuccess(`BEEP BEEP! "${label}" alert delivered to the driver!`);
-    } catch (err: any) {
-      setError(err.message);
+      setAlertSuccess(`"${label}" alert delivered to the driver!`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not send alert.');
     } finally {
       setSending(false);
     }
   }
 
-  function formatCountdown(totalSecs: number) {
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#FFFDF0] flex items-center justify-center p-4">
-        <div className="bg-yellow-300 border-4 border-black p-8 rounded-3xl shadow-[6px_6px_0px_#000] text-center max-w-xs w-full">
-          <div className="text-5xl mb-3">🚕💨</div>
-          <p className="font-black text-xl text-black uppercase tracking-wider">Finding Car...</p>
+      <main className="min-h-screen bg-[#FFFDF2] flex items-center justify-center p-4">
+        <div className="bg-white border-2 border-neutral-950 px-6 py-4 rounded-2xl shadow-[4px_4px_0px_#0a0a0a] flex items-center gap-3">
+          <span className="w-3 h-3 rounded-full bg-yellow-400 animate-ping" />
+          <span className="font-black text-base text-neutral-950">Finding Vehicle...</span>
         </div>
       </main>
     );
@@ -470,26 +480,28 @@ function ScannerContent() {
 
   if (error && !vehicle) {
     return (
-      <main className="min-h-screen bg-[#FFFDF0] flex flex-col items-center justify-center p-4">
-        <div className="max-w-sm w-full bg-white border-4 border-black p-6 rounded-3xl shadow-[6px_6px_0px_#000] text-center">
-          <div className="text-5xl mb-2">💥</div>
-          <h2 className="text-2xl font-black text-black">STICKER ERROR!</h2>
-          <p className="text-black font-bold text-sm mt-3 bg-yellow-200 border-2 border-black p-3 rounded-2xl">
+      <main className="min-h-screen bg-[#FFFDF2] flex flex-col items-center justify-center p-4 text-neutral-950">
+        <div className="max-w-sm w-full bg-white border-2 border-neutral-950 p-6 rounded-3xl shadow-[6px_6px_0px_#0a0a0a] text-center">
+          <div className="w-12 h-12 rounded-2xl bg-rose-100 border-2 border-rose-600 flex items-center justify-center text-2xl mx-auto mb-3">
+            ⚠️
+          </div>
+          <h2 className="text-xl font-black text-neutral-950">Sticker Not Available</h2>
+          <p className="text-neutral-700 font-semibold text-xs mt-2 bg-amber-50 border border-neutral-950 p-3 rounded-xl">
             {error}
           </p>
           <div className="mt-5 flex items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="bg-black text-yellow-400 font-black text-xs px-4 py-3 rounded-2xl border-3 border-black shadow-[3px_3px_0px_#facc15]"
+              onClick={() => globalThis.location.reload()}
+              className="flex-1 bg-neutral-950 text-yellow-400 font-bold text-xs px-4 py-3 rounded-xl transition"
             >
-              🔄 RETRY
+              Retry
             </button>
             <Link
               href="/"
-              className="bg-yellow-400 hover:bg-yellow-300 text-black font-black text-xs px-4 py-3 rounded-2xl border-3 border-black shadow-[3px_3px_0px_#000]"
+              className="flex-1 bg-yellow-400 hover:bg-yellow-300 text-neutral-950 font-black text-xs px-4 py-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a]"
             >
-              ← HOME
+              Go Home
             </Link>
           </div>
         </div>
@@ -500,244 +512,297 @@ function ScannerContent() {
   const isLocked = sending || cooldownSeconds > 0 || dailyBlocked;
   const remainingCallsToday = Math.max(0, MAX_CALLS_PER_DAY - callsUsedToday);
   const remainingCallSeconds = Math.max(0, MAX_CALL_DURATION_SECONDS - callSeconds);
+  const vehicleTitle = getVehicleDisplayTitle(vehicle, slug);
 
   return (
-    <main className="min-h-screen bg-[#FFFDF0] py-6 px-4 flex flex-col justify-between max-w-md mx-auto selection:bg-yellow-300">
+    <main className="min-h-screen bg-[#FFFDF2] text-neutral-950 py-5 px-4 flex flex-col justify-between max-w-md mx-auto selection:bg-yellow-300">
       <div>
         {/* Hidden Remote Audio Element */}
-        <audio ref={remoteAudioRef} autoPlay playsInline />
+        <audio ref={remoteAudioRef} autoPlay>
+          <track kind="captions" />
+        </audio>
 
-        {/* Top Mini Header */}
-        <div className="flex items-center justify-between mb-6">
-          <Link
-            href="/"
-            className="bg-white hover:bg-yellow-100 text-black font-black text-xs px-3 py-1.5 rounded-xl border-3 border-black shadow-[2px_2px_0px_#000]"
-          >
-            🚕 WHO PARK
+        {/* Top Brand Navigation Bar */}
+        <nav className="flex items-center justify-between bg-white border-2 border-neutral-950 px-3.5 py-2.5 rounded-2xl shadow-[4px_4px_0px_#0a0a0a] mb-5">
+          <Link href="/" className="flex items-center gap-2">
+            <img
+              src="/icon-192.png"
+              alt="WHO PARK"
+              className="w-8 h-8 rounded-xl border-2 border-neutral-950 object-cover"
+            />
+            <span className="font-black text-base tracking-tight">
+              WHO<span className="text-yellow-500">PARK</span>
+            </span>
           </Link>
-          <span className="bg-yellow-300 text-black border-2 border-black text-[11px] font-black px-3 py-1 rounded-full uppercase">
-            🔒 100% Private
+          <span className="inline-flex items-center gap-1.5 bg-yellow-300 text-neutral-950 border border-neutral-950 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+            <span>100% Private</span>
           </span>
-        </div>
+        </nav>
 
-        {/* Hero Heading */}
-        <div className="text-center mb-6">
-          <h1 className="text-3xl font-black text-black tracking-tight leading-none">
-            CONTACT DRIVER
-          </h1>
-          <p className="text-xs font-bold text-stone-600 mt-1.5">
-            Tap a reason below or call anonymously!
-          </p>
-        </div>
-
-        {/* Cartoon License Plate Card */}
-        <div className="bg-white rounded-3xl border-4 border-black p-6 shadow-[8px_8px_0px_#000] mb-6 text-center relative">
-          <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-black text-yellow-400 text-[10px] font-black px-3 py-0.5 rounded-full uppercase tracking-widest">
-            VERIFIED VEHICLE
+        {/* Verified Vehicle Sticker Card (Plate-Free Privacy Mode) */}
+        <section className="bg-white rounded-3xl border-2 border-neutral-950 p-5 shadow-[6px_6px_0px_#0a0a0a] mb-5">
+          <div className="flex items-center justify-between mb-3">
+            <span className="bg-neutral-950 text-yellow-400 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              Verified Smart Tag
+            </span>
+            <span className="font-mono text-[11px] font-bold text-neutral-500">
+              /{slug}
+            </span>
           </div>
 
-          <div className="text-3xl sm:text-4xl font-black text-black tracking-widest mt-2 font-mono bg-yellow-300 py-3 px-4 rounded-2xl border-3 border-black shadow-[4px_4px_0px_#000]">
-            {vehicle?.plateNumber}
-          </div>
-
-          {vehicle?.makeModel && (
-            <div className="text-sm font-black text-stone-700 mt-3 uppercase tracking-wide">
-              🚘 {vehicle.makeModel}
-            </div>
-          )}
-        </div>
-
-        {/* Live Owner Quick Reply Bubble */}
-        {ownerReply && (
-          <div className="bg-emerald-300 border-4 border-black text-black p-4 rounded-2xl text-sm font-black mb-5 shadow-[5px_5px_0px_#000] flex items-center gap-3">
-            <span className="text-3xl">💬</span>
+          <div className="bg-[#FFFDF2] border-2 border-neutral-950 rounded-2xl p-4 flex items-center justify-between gap-3">
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-black/75">
-                Driver Replied Just Now:
+              <h1 className="text-xl sm:text-2xl font-black text-neutral-950 tracking-tight leading-tight">
+                {vehicleTitle}
+              </h1>
+              <p className="text-xs font-mono font-bold text-neutral-600 mt-1">
+                Tag ID: #{slug.toUpperCase()}
               </p>
-              <p className="text-base font-black mt-0.5">&ldquo;{ownerReply}&rdquo;</p>
+            </div>
+            <span className="w-11 h-11 rounded-xl bg-yellow-300 border-2 border-neutral-950 flex items-center justify-center text-2xl shrink-0">
+              🚘
+            </span>
+          </div>
+
+          <p className="text-[11px] font-medium text-neutral-500 mt-3 text-center">
+            Owner&apos;s identity and phone number are hidden. Choose an instant alert or call below.
+          </p>
+        </section>
+
+        {/* Live Owner Quick Reply Banner */}
+        {ownerReply && (
+          <div className="bg-emerald-100 border-2 border-neutral-950 text-neutral-950 p-4 rounded-2xl mb-4 shadow-[4px_4px_0px_#0a0a0a] flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-emerald-400 border-2 border-neutral-950 flex items-center justify-center text-xl shrink-0">
+              💬
+            </span>
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                Driver Replied Just Now
+              </p>
+              <p className="text-sm font-black mt-0.5">&ldquo;{ownerReply}&rdquo;</p>
             </div>
           </div>
         )}
 
-        {/* Waiting for Owner Reply Indicator */}
+        {/* Waiting for Owner Reply Status */}
         {activeAlertId && !ownerReply && (
-          <div className="bg-white border-3 border-black text-black px-4 py-3 rounded-2xl text-xs font-black mb-5 shadow-[4px_4px_0px_#000] flex items-center justify-center gap-2">
+          <div className="bg-white border-2 border-neutral-950 text-neutral-950 px-4 py-3 rounded-2xl text-xs font-bold mb-4 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-center gap-2.5">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-            <span>Waiting for driver&apos;s quick reply...</span>
+            <span>Alert ringing on driver&apos;s phone • Waiting for reply...</span>
           </div>
         )}
 
         {/* Cooldown Timer Banner */}
         {cooldownSeconds > 0 && !dailyBlocked && (
-          <div className="bg-yellow-300 border-4 border-black text-black p-4 rounded-2xl mb-5 shadow-[5px_5px_0px_#000] text-center">
-            <p className="text-xs font-black uppercase tracking-wider">
+          <div className="bg-yellow-300 border-2 border-neutral-950 text-neutral-950 p-4 rounded-2xl mb-4 shadow-[4px_4px_0px_#0a0a0a] text-center">
+            <p className="text-[11px] font-black uppercase tracking-wider">
               ⏳ Anti-Spam Cooldown Active
             </p>
-            <p className="text-2xl font-black font-mono mt-1">
+            <p className="text-2xl font-black font-mono mt-0.5">
               {formatCountdown(cooldownSeconds)}
             </p>
-            <p className="text-[11px] font-bold text-stone-800 mt-1">
-              You can send another alert after the timer ends.
-              {remainingToday !== null && ` (${remainingToday}/10 pings left today)`}
+            <p className="text-[11px] font-semibold text-neutral-800 mt-1">
+              Next alert unlocks when timer finishes
+              {remainingToday === null ? '' : ` • ${remainingToday}/10 pings left today`}
             </p>
           </div>
         )}
 
         {/* Daily Limit Banner */}
         {dailyBlocked && (
-          <div className="bg-rose-200 border-4 border-black text-black p-4 rounded-2xl mb-5 shadow-[5px_5px_0px_#000] text-center">
-            <p className="text-sm font-black uppercase">🚫 Daily Limit Reached (10/10)</p>
-            <p className="text-xs font-bold mt-1">
-              You have reached the maximum 10 alerts allowed per 24 hours.
+          <div className="bg-rose-100 border-2 border-rose-600 text-rose-900 p-4 rounded-2xl mb-4 text-center">
+            <p className="text-xs font-black uppercase">🚫 Daily Alert Limit Reached (10/10)</p>
+            <p className="text-xs font-medium mt-1">
+              Maximum 10 alerts allowed per 24 hours to prevent spam.
             </p>
           </div>
         )}
 
         {/* Call Notice (e.g., 3-min cutoff reached) */}
         {callNotice && (
-          <div className="bg-amber-200 border-4 border-black text-black p-3.5 rounded-2xl text-xs font-black mb-5 shadow-[4px_4px_0px_#000] text-center">
+          <div className="bg-amber-100 border-2 border-neutral-950 text-neutral-950 p-3.5 rounded-2xl text-xs font-bold mb-4 shadow-[3px_3px_0px_#0a0a0a] text-center">
             {callNotice}
           </div>
         )}
 
-        {/* Success / Error Speech Bubbles */}
+        {/* Success / Error Alerts */}
         {alertSuccess && (
-          <div className="bg-white border-4 border-black text-black p-4 rounded-2xl text-sm font-black mb-5 shadow-[5px_5px_0px_#16a34a] flex items-center gap-3">
-            <span className="text-3xl">🎉</span>
+          <div className="bg-white border-2 border-neutral-950 text-neutral-950 p-3.5 rounded-2xl text-xs font-bold mb-4 shadow-[4px_4px_0px_#16a34a] flex items-center gap-3">
+            <span className="w-8 h-8 rounded-xl bg-emerald-400 border border-neutral-950 flex items-center justify-center text-base shrink-0">
+              ✅
+            </span>
             <div>{alertSuccess}</div>
           </div>
         )}
 
         {error && !cooldownSeconds && !dailyBlocked && (
-          <div className="bg-white border-4 border-black text-black p-4 rounded-2xl text-sm font-black mb-5 shadow-[5px_5px_0px_#dc2626] flex items-center gap-3">
-            <span className="text-3xl">💥</span>
+          <div className="bg-rose-50 border-2 border-rose-600 text-rose-800 p-3.5 rounded-2xl text-xs font-bold mb-4 flex items-center gap-3">
+            <span className="text-lg shrink-0">⚠️</span>
             <div>{error}</div>
           </div>
         )}
 
-        {/* Anonymous Voice Call Button with 3-Calls/Day Lock */}
-        <button
-          type="button"
-          onClick={handleStartAnonymousCall}
-          disabled={callState !== 'IDLE' || callLockedToday}
-          className="w-full mb-4 bg-emerald-400 hover:bg-emerald-300 active:translate-x-1 active:translate-y-1 active:shadow-none text-black font-black text-sm sm:text-base py-4 px-5 rounded-2xl border-4 border-black shadow-[5px_5px_0px_#000] transition-all flex items-center justify-between disabled:bg-stone-200 disabled:text-stone-500 disabled:opacity-75 disabled:cursor-not-allowed disabled:shadow-none"
-        >
-          <span className="flex items-center gap-3">
-            <span className="text-2xl">{callLockedToday ? '🔒' : '📞'}</span>
-            <span>
-              {callLockedToday
-                ? 'CALL LOCKED (3/3 USED TODAY)'
-                : 'CALL DRIVER ANONYMOUSLY'}
-            </span>
-          </span>
-          <span className="text-[11px] bg-black text-emerald-300 px-2.5 py-1 rounded-full shrink-0">
-            {callLockedToday ? 'RESET 12 AM' : `${remainingCallsToday}/3 • 3M MAX`}
-          </span>
-        </button>
-
-        {/* Quick Action Alert Buttons */}
-        <div className="space-y-3.5">
+        {/* Primary Action: Anonymous Voice Call */}
+        <div className="mb-4">
           <button
-            onClick={() => handleSendAlert('OBSTRUCTION', 'Car is blocking my way')}
-            disabled={isLocked}
-            className="w-full bg-yellow-400 hover:bg-yellow-300 active:translate-x-1 active:translate-y-1 active:shadow-none text-black font-black text-sm sm:text-base py-4 px-5 rounded-2xl border-4 border-black shadow-[5px_5px_0px_#000] transition-all flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed disabled:active:translate-x-0 disabled:active:translate-y-0"
+            type="button"
+            onClick={handleStartAnonymousCall}
+            disabled={callState !== 'IDLE' || callLockedToday}
+            className="w-full bg-neutral-950 hover:bg-neutral-800 active:translate-y-0.5 text-yellow-400 font-black text-sm py-4 px-4 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#facc15] transition flex items-center justify-between disabled:bg-neutral-200 disabled:text-neutral-500 disabled:border-neutral-400 disabled:shadow-none disabled:cursor-not-allowed"
           >
             <span className="flex items-center gap-3">
-              <span className="text-2xl">🚗</span>
-              <span>CAR IS BLOCKING ME</span>
+              <span className="w-9 h-9 rounded-xl bg-yellow-400 text-neutral-950 flex items-center justify-center text-lg shrink-0">
+                {callLockedToday ? '🔒' : '📞'}
+              </span>
+              <span className="text-left">
+                <span className="block leading-tight">
+                  {callLockedToday ? 'Daily Call Limit Used (3/3)' : 'Call Driver Anonymously'}
+                </span>
+                <span className="block text-[11px] font-semibold text-neutral-300 mt-0.5">
+                  {callLockedToday
+                    ? 'Resets at 12:00 AM IST'
+                    : 'Free internet call • Numbers stay hidden'}
+                </span>
+              </span>
             </span>
-            <span className="text-lg">➔</span>
-          </button>
 
-          <button
-            onClick={() => handleSendAlert('HEADLIGHTS', 'Lights or windows open')}
-            disabled={isLocked}
-            className="w-full bg-white hover:bg-yellow-50 active:translate-x-1 active:translate-y-1 active:shadow-none text-black font-black text-sm sm:text-base py-4 px-5 rounded-2xl border-4 border-black shadow-[5px_5px_0px_#000] transition-all flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed disabled:active:translate-x-0 disabled:active:translate-y-0"
-          >
-            <span className="flex items-center gap-3">
-              <span className="text-2xl">💡</span>
-              <span>LIGHTS / WINDOW OPEN</span>
+            <span className="text-[11px] font-mono font-black bg-yellow-400 text-neutral-950 px-2.5 py-1 rounded-full shrink-0">
+              {callLockedToday ? 'LOCKED' : `${remainingCallsToday}/3 LEFT`}
             </span>
-            <span className="text-lg">➔</span>
-          </button>
-
-          <button
-            onClick={() => handleSendAlert('EMERGENCY', 'Tow / Urgent Emergency')}
-            disabled={isLocked}
-            className="w-full bg-yellow-200 hover:bg-yellow-300 active:translate-x-1 active:translate-y-1 active:shadow-none text-black font-black text-sm sm:text-base py-4 px-5 rounded-2xl border-4 border-black shadow-[5px_5px_0px_#000] transition-all flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed disabled:active:translate-x-0 disabled:active:translate-y-0"
-          >
-            <span className="flex items-center gap-3">
-              <span className="text-2xl">🚨</span>
-              <span>TOW / POLICE EMERGENCY</span>
-            </span>
-            <span className="text-lg">➔</span>
           </button>
         </div>
 
-        {/* Post-Alert Conversion Card (shows after alert sent or call ended) */}
+        {/* Instant Alert Reason Cards */}
+        <div className="space-y-2.5">
+          <p className="text-[11px] font-black uppercase tracking-wider text-neutral-500 px-1">
+            Or send an instant ring alert
+          </p>
+
+          <button
+            type="button"
+            onClick={() => handleSendAlert('OBSTRUCTION', 'Car is blocking my way')}
+            disabled={isLocked}
+            className="w-full bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 text-neutral-950 font-black text-sm py-3.5 px-4 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <span className="flex items-center gap-3 text-left">
+              <span className="w-9 h-9 rounded-xl bg-white border border-neutral-950 flex items-center justify-center text-lg shrink-0">
+                🚗
+              </span>
+              <span>
+                <span className="block leading-tight">Vehicle is Blocking Path</span>
+                <span className="block text-[11px] font-semibold text-neutral-700 mt-0.5">
+                  Ask driver to move their vehicle
+                </span>
+              </span>
+            </span>
+            <span className="text-base font-black">→</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSendAlert('HEADLIGHTS', 'Lights or windows open')}
+            disabled={isLocked}
+            className="w-full bg-white hover:bg-yellow-50 active:translate-y-0.5 text-neutral-950 font-black text-sm py-3.5 px-4 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <span className="flex items-center gap-3 text-left">
+              <span className="w-9 h-9 rounded-xl bg-yellow-100 border border-neutral-950 flex items-center justify-center text-lg shrink-0">
+                💡
+              </span>
+              <span>
+                <span className="block leading-tight">Headlights or Window Open</span>
+                <span className="block text-[11px] font-semibold text-neutral-500 mt-0.5">
+                  Prevent battery drain or theft
+                </span>
+              </span>
+            </span>
+            <span className="text-base font-black">→</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSendAlert('EMERGENCY', 'Tow / Urgent Emergency')}
+            disabled={isLocked}
+            className="w-full bg-white hover:bg-rose-50 active:translate-y-0.5 text-neutral-950 font-black text-sm py-3.5 px-4 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition flex items-center justify-between disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <span className="flex items-center gap-3 text-left">
+              <span className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-600 flex items-center justify-center text-lg shrink-0">
+                🚨
+              </span>
+              <span>
+                <span className="block leading-tight text-rose-700">Tow / Urgent Emergency</span>
+                <span className="block text-[11px] font-semibold text-neutral-500 mt-0.5">
+                  Immediate priority ring alert
+                </span>
+              </span>
+            </span>
+            <span className="text-base font-black">→</span>
+          </button>
+        </div>
+
+        {/* Post-Alert Conversion Card */}
         {(alertSuccess || activeAlertId || callNotice) && (
           <PostAlertGrowthCard apkDownloadUrl="/whopark.apk" />
         )}
       </div>
 
-      {/* Active / Ringing Anonymous Call Modal with 3-Minute Countdown & Earpiece Toggle */}
+      {/* Active / Ringing Anonymous Call Modal */}
       {callState !== 'IDLE' && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-emerald-300 rounded-3xl max-w-sm w-full p-7 border-4 border-black shadow-[10px_10px_0px_#fff] text-center">
-            <div className="w-20 h-20 bg-white border-4 border-black rounded-full flex items-center justify-center text-4xl mx-auto shadow-[4px_4px_0px_#000] animate-pulse">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 border-2 border-neutral-950 shadow-[8px_8px_0px_#facc15] text-center">
+            <div className="w-16 h-16 bg-yellow-400 border-2 border-neutral-950 rounded-full flex items-center justify-center text-3xl mx-auto animate-pulse">
               📞
             </div>
-            <p className="text-xs font-black uppercase tracking-widest mt-4">
-              {callState === 'RINGING' ? 'RINGING DRIVER...' : '● ANONYMOUS CALL LIVE'}
+            <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 mt-3">
+              {callState === 'RINGING' ? 'Ringing Driver...' : '● Private Call Connected'}
             </p>
-            <h3 className="text-2xl font-black font-mono mt-1">{vehicle?.plateNumber}</h3>
+            <h3 className="text-xl font-black mt-1 text-neutral-950">{vehicleTitle}</h3>
 
             {callState === 'CONNECTED' ? (
-              <div className="mt-3">
+              <div className="mt-2.5">
                 <span
-                  className={`inline-block px-3.5 py-1 rounded-full font-mono font-black text-sm border-2 border-black ${
+                  className={`inline-block px-3 py-1 rounded-full font-mono font-black text-xs border-2 border-neutral-950 ${
                     remainingCallSeconds <= 30
                       ? 'bg-rose-500 text-white animate-pulse'
-                      : 'bg-yellow-300 text-black'
+                      : 'bg-yellow-400 text-neutral-950'
                   }`}
                 >
                   ⏱️ {formatCountdown(remainingCallSeconds)} left (3m max)
                 </span>
               </div>
             ) : (
-              <p className="text-xs font-black mt-2">
-                No phone numbers shared • {remainingCallsToday}/3 calls left today
+              <p className="text-xs font-medium text-neutral-500 mt-1.5">
+                Phone numbers stay hidden • {remainingCallsToday}/3 calls left today
               </p>
             )}
 
-            <div className="mt-6 flex items-center gap-2">
+            <div className="mt-5 flex items-center gap-2">
               {callState === 'CONNECTED' && (
                 <>
                   <button
                     type="button"
                     onClick={toggleMute}
-                    className="flex-1 bg-white text-black font-black text-xs py-3.5 rounded-2xl border-3 border-black shadow-[3px_3px_0px_#000]"
+                    className="flex-1 bg-white text-neutral-950 font-bold text-xs py-3.5 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a]"
                   >
-                    {isMuted ? '🔇 UNMUTE' : '🎙️ MUTE'}
+                    {isMuted ? 'Unmute' : 'Mute'}
                   </button>
                   <button
                     type="button"
                     onClick={toggleSpeakerMode}
-                    className={`flex-1 font-black text-xs py-3.5 rounded-2xl border-3 border-black shadow-[3px_3px_0px_#000] ${
-                      speakerOn ? 'bg-yellow-400 text-black' : 'bg-white text-black'
+                    className={`flex-1 font-bold text-xs py-3.5 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] ${
+                      speakerOn ? 'bg-yellow-400 text-neutral-950' : 'bg-white text-neutral-950'
                     }`}
                   >
-                    {speakerOn ? '🔊 SPEAKER' : '📱 EARPIECE'}
+                    {speakerOn ? '🔊 Speaker' : '📱 Earpiece'}
                   </button>
                 </>
               )}
               <button
                 type="button"
                 onClick={() => handleEndCall()}
-                className="flex-1 bg-rose-500 text-white font-black text-xs py-3.5 rounded-2xl border-3 border-black shadow-[3px_3px_0px_#000]"
+                className="flex-1 bg-neutral-950 text-white font-bold text-xs py-3.5 rounded-xl"
               >
-                📴 END CALL
+                {callState === 'RINGING' ? 'Cancel Call' : 'End Call'}
               </button>
             </div>
           </div>
@@ -745,8 +810,8 @@ function ScannerContent() {
       )}
 
       {/* Footer */}
-      <footer className="text-center font-bold text-xs text-stone-500 mt-8">
-        🛡️ Rate-limited (1 ping / 5 mins • Max 3 calls &amp; 10 pings / day) to protect owners.
+      <footer className="text-center font-medium text-[11px] text-neutral-500 mt-8">
+        🛡️ Protected by anti-spam limits (1 ping / 5 mins • Max 3 calls &amp; 10 pings / day)
       </footer>
     </main>
   );
@@ -756,9 +821,10 @@ export default function ScannerPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#FFFDF0] flex items-center justify-center p-4">
-          <div className="bg-white border-4 border-black p-6 rounded-3xl shadow-[5px_5px_0px_#000] font-black">
-            LOADING STICKER...
+        <main className="min-h-screen bg-[#FFFDF2] flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-neutral-950 px-6 py-4 rounded-2xl shadow-[4px_4px_0px_#0a0a0a] flex items-center gap-3">
+            <span className="w-3 h-3 rounded-full bg-yellow-400 animate-ping" />
+            <span className="font-black text-base text-neutral-950">Loading Sticker...</span>
           </div>
         </main>
       }

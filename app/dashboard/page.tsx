@@ -6,7 +6,7 @@ import {
   enableLoudspeaker,
   resetCallAudioRoute,
 } from '@/lib/audioRoute';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Capacitor } from '@capacitor/core';
@@ -20,9 +20,11 @@ import {
   stopContinuousRing,
 } from '@/lib/ringtone';
 
+type OwnerCallStatus = 'IDLE' | 'RINGING' | 'CONNECTED';
+
 interface VehicleItem {
   id: string;
-  plateNumber: string;
+  plateNumber?: string | null;
   makeModel: string | null;
   emergencyContact: string | null;
   tagSlug: string;
@@ -39,12 +41,16 @@ interface AlertItem {
   status: string;
   ownerReply?: string | null;
   createdAt: string;
-  plateNumber?: string;
+  plateNumber?: string | null;
+  makeModel?: string | null;
+  tagSlug?: string | null;
 }
 
 interface IncomingCallItem {
   id: string;
-  plateNumber: string;
+  plateNumber?: string | null;
+  makeModel?: string | null;
+  tagSlug?: string | null;
   offerSdp: string;
 }
 
@@ -65,11 +71,114 @@ const QUICK_REPLIES = [
   '🙏 Thanks for alerting!',
 ];
 
-function urlBase64ToUint8Array(base64String: string) {
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+  const base64 = (base64String + padding).replaceAll('-', '+').replaceAll('_', '/');
+  const rawData = globalThis.atob(base64);
+  return Uint8Array.from([...rawData].map((char) => char.codePointAt(0) ?? 0));
+}
+
+function getAuthHeaders(): Record<string, string> {
+  if (globalThis.window === undefined) return {};
+  const token = localStorage.getItem('whopark_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function getStickerTitle(veh: {
+  makeModel?: string | null;
+  tagSlug?: string | null;
+}): string {
+  const label = veh.makeModel?.trim();
+  if (label) return label;
+  return veh.tagSlug ? `Sticker #${veh.tagSlug.toUpperCase()}` : 'My Vehicle Sticker';
+}
+
+function getAlertStickerBadge(al: AlertItem): string | null {
+  if (al.makeModel?.trim()) return al.makeModel.trim();
+  if (al.tagSlug) return `#${al.tagSlug.toUpperCase()}`;
+  return null;
+}
+
+function getCallDisplayTitle(call: IncomingCallItem): string {
+  if (call.makeModel?.trim()) return call.makeModel.trim();
+  if (call.tagSlug) return `Sticker #${call.tagSlug.toUpperCase()}`;
+  return 'Parked Vehicle Alert';
+}
+
+function getPlanSummary(
+  userInfo: UserProfileInfo | null,
+  hasSharedOnlyVehicles: boolean
+) {
+  if (userInfo?.isPlanActive) {
+    const expiryText = userInfo.planExpiresAt
+      ? `Valid until ${new Date(userInfo.planExpiresAt).toLocaleDateString('en-IN')} • Renew anytime without changing your sticker`
+      : 'Renew anytime without changing your sticker';
+    return {
+      badge: `✅ ${userInfo.plan} ACTIVE`,
+      description: expiryText,
+      ctaLabel: '⚡ Upgrade / Renew Plan',
+    };
+  }
+  if (hasSharedOnlyVehicles) {
+    return {
+      badge: '👨‍👩‍👧 FAMILY / SHARED STICKER ACTIVE',
+      description: 'You are receiving live alerts & calls for a shared family vehicle sticker.',
+      ctaLabel: '➕ Get Own Plan',
+    };
+  }
+  return {
+    badge: '⚠️ NO ACTIVE PLAN',
+    description:
+      'Activate a 1-year plan (₹199 / ₹299 / ₹999) to register your vehicle & receive live alerts.',
+    ctaLabel: '🚀 Activate Plan →',
+  };
+}
+
+function getAlertIcon(alertType: string): string {
+  if (alertType === 'OBSTRUCTION') return '🚗';
+  if (alertType === 'HEADLIGHTS') return '💡';
+  if (alertType === 'EMERGENCY') return '🚨';
+  return '🔔';
+}
+
+function getAlertTitle(alertType: string): string {
+  if (alertType === 'OBSTRUCTION') return 'Car blocking path';
+  if (alertType === 'HEADLIGHTS') return 'Headlights or window open';
+  if (alertType === 'EMERGENCY') return 'Urgent tow / emergency';
+  return alertType;
+}
+
+function getRingHeadline(alertType: string): string {
+  if (alertType === 'OBSTRUCTION') return 'Your vehicle is blocking someone!';
+  if (alertType === 'HEADLIGHTS') return 'Headlights or window left open!';
+  if (alertType === 'EMERGENCY') return 'Urgent tow / emergency alert!';
+  return 'Someone scanned your parked vehicle!';
+}
+
+async function subscribeWebPush(vapidPublicKey: string): Promise<boolean> {
+  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  await navigator.serviceWorker.ready;
+
+  let subscription = await registration.pushManager.getSubscription();
+  subscription ??= await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
+  });
+
+  const subRes = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify({ subscription }),
+  });
+
+  const subData = await subRes.json();
+  if (!subRes.ok) {
+    throw new Error(subData.error || 'Unknown error saving push subscription');
+  }
+  return true;
 }
 
 export default function DashboardPage() {
@@ -95,12 +204,12 @@ export default function DashboardPage() {
 
   // Anonymous WebRTC Call States & Refs
   const [incomingCall, setIncomingCall] = useState<IncomingCallItem | null>(null);
-  const [ownerCallStatus, setOwnerCallStatus] = useState<'IDLE' | 'RINGING' | 'CONNECTED'>('IDLE');
+  const [ownerCallStatus, setOwnerCallStatus] = useState<OwnerCallStatus>('IDLE');
   const [ownerMuted, setOwnerMuted] = useState(false);
   const [ownerSpeakerOn, setOwnerSpeakerOn] = useState(false);
   const [ownerCallSecondsLeft, setOwnerCallSecondsLeft] = useState(180);
 
-  const ownerCallStatusRef = useRef<'IDLE' | 'RINGING' | 'CONNECTED'>('IDLE');
+  const ownerCallStatusRef = useRef<OwnerCallStatus>('IDLE');
   const incomingCallRef = useRef<IncomingCallItem | null>(null);
   const ownerPcRef = useRef<RTCPeerConnection | null>(null);
   const ownerStreamRef = useRef<MediaStream | null>(null);
@@ -117,21 +226,11 @@ export default function DashboardPage() {
   const latestAlertIdRef = useRef<string | null>(null);
   const isFirstLoadRef = useRef<boolean>(true);
 
-  const [newPlate, setNewPlate] = useState('');
   const [newModel, setNewModel] = useState('');
   const [newEmergency, setNewEmergency] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function getAuthHeaders(): Record<string, string> {
-    if (typeof window === 'undefined') return {};
-    const token = localStorage.getItem('whopark_token');
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }
-
-  function updateCallState(
-    status: 'IDLE' | 'RINGING' | 'CONNECTED',
-    call: IncomingCallItem | null
-  ) {
+  function updateCallState(status: OwnerCallStatus, call: IncomingCallItem | null) {
     ownerCallStatusRef.current = status;
     incomingCallRef.current = call;
     setOwnerCallStatus(status);
@@ -187,8 +286,9 @@ export default function DashboardPage() {
       setOwnerSpeakerOn(false);
       setOwnerCallSecondsLeft(180);
       updateCallState('CONNECTED', activeCall);
-    } catch (err: any) {
-      alert('Could not answer call: ' + (err?.message || 'Microphone error'));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Microphone error';
+      alert(`Could not answer call: ${msg}`);
       cleanupOwnerCall();
     }
   }
@@ -218,6 +318,17 @@ export default function DashboardPage() {
     }
   }
 
+  // Unlock audio on first user tap anywhere
+  useEffect(() => {
+    const handleFirstInteraction = () => {
+      if (!alertsActivated && unlockAudio()) {
+        setAlertsActivated(true);
+      }
+    };
+    globalThis.addEventListener('pointerdown', handleFirstInteraction, { once: true });
+    return () => globalThis.removeEventListener('pointerdown', handleFirstInteraction);
+  }, [alertsActivated]);
+
   // 3-minute (180s) hard cutoff & live countdown on owner's side
   useEffect(() => {
     if (ownerCallStatus !== 'CONNECTED') {
@@ -240,11 +351,11 @@ export default function DashboardPage() {
   }, [ownerCallStatus]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setAppOrigin(window.location.origin);
+    if (globalThis.window !== undefined) {
+      setAppOrigin(globalThis.location.origin);
       if (
         Capacitor.isNativePlatform() ||
-        window.matchMedia('(display-mode: standalone)').matches
+        globalThis.matchMedia('(display-mode: standalone)').matches
       ) {
         setIsInstalled(true);
       }
@@ -260,12 +371,12 @@ export default function DashboardPage() {
       setDeferredPrompt(null);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    globalThis.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    globalThis.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      globalThis.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      globalThis.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
@@ -334,17 +445,20 @@ export default function DashboardPage() {
       return await registerNativeAndroidPush();
     }
 
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    if (
+      globalThis.window === undefined ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in globalThis)
+    ) {
       if (forceRefresh) {
-        alert('Background push is not supported in this browser. On iPhone, tap Share → Add to Home Screen first.');
+        alert(
+          'Background push is not supported in this browser. On iPhone, tap Share → Add to Home Screen first.'
+        );
       }
       return false;
     }
 
     try {
-      const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      await navigator.serviceWorker.ready;
-
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
         if (forceRefresh) {
@@ -361,42 +475,18 @@ export default function DashboardPage() {
         return false;
       }
 
-      let subscription = await registration.pushManager.getSubscription();
-
-      if (subscription && forceRefresh) {
-        await subscription.unsubscribe().catch(() => {});
-        subscription = null;
+      if (forceRefresh) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const existingSub = await reg?.pushManager.getSubscription();
+        await existingSub?.unsubscribe().catch(() => {});
       }
 
-      if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-        });
-      }
-
-      const subRes = await fetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAuthHeaders(),
-        },
-        body: JSON.stringify({ subscription }),
-      });
-
-      const subData = await subRes.json();
-      if (!subRes.ok) {
-        if (forceRefresh) {
-          alert('Failed to save push subscription: ' + (subData.error || 'Unknown error'));
-        }
-        return false;
-      }
-
-      return true;
-    } catch (err: any) {
+      return await subscribeWebPush(vapidPublicKey);
+    } catch (err: unknown) {
       console.error('Background push setup error:', err);
       if (forceRefresh) {
-        alert('Push setup error: ' + (err?.message || 'Check HTTPS & browser permissions'));
+        const msg = err instanceof Error ? err.message : 'Check HTTPS & browser permissions';
+        alert(`Push setup error: ${msg}`);
       }
       return false;
     }
@@ -414,7 +504,7 @@ export default function DashboardPage() {
       });
       const testData = await testRes.json();
       if (!testRes.ok || testData?.result?.sent === 0) {
-        alert('Push diagnostic: ' + JSON.stringify(testData));
+        alert(`Push diagnostic: ${JSON.stringify(testData)}`);
       }
     }
   }
@@ -425,7 +515,7 @@ export default function DashboardPage() {
   }
 
   function handleStopRingOnly() {
-    if (ringingAlert && typeof window !== 'undefined') {
+    if (ringingAlert && globalThis.window !== undefined) {
       localStorage.setItem(`whopark_dismissed_${ringingAlert.id}`, '1');
     }
     stopContinuousRing();
@@ -458,6 +548,71 @@ export default function DashboardPage() {
     }
   }
 
+  function pollIncomingCalls(authHeaders: Record<string, string>) {
+    if (ownerCallStatusRef.current === 'IDLE') {
+      fetch(`/api/calls?t=${Date.now()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: authHeaders,
+      })
+        .then((r) => r.json())
+        .then((callData) => {
+          if (callData?.success && callData?.incomingCall) {
+            updateCallState('RINGING', callData.incomingCall);
+            startContinuousRing();
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const activeCall = incomingCallRef.current;
+    if (!activeCall) return;
+
+    fetch(`/api/calls/${activeCall.id}?t=${Date.now()}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: authHeaders,
+    })
+      .then((r) => r.json())
+      .then((statusData) => {
+        if (statusData?.status === 'ENDED') {
+          cleanupOwnerCall();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function evaluateNewAlerts(incomingAlerts: AlertItem[]) {
+    if (incomingAlerts.length === 0) {
+      isFirstLoadRef.current = false;
+      return;
+    }
+
+    const newest = incomingAlerts[0];
+    const alreadyDismissed =
+      globalThis.window !== undefined &&
+      localStorage.getItem(`whopark_dismissed_${newest.id}`) === '1';
+
+    if (isFirstLoadRef.current) {
+      latestAlertIdRef.current = newest.id;
+      isFirstLoadRef.current = false;
+      const ageMs = Date.now() - new Date(newest.createdAt).getTime();
+      const isRecentUnreplied = ageMs < 5 * 60 * 1000 && !newest.ownerReply;
+      if (isRecentUnreplied && !alreadyDismissed) {
+        triggerIncomingAlertRing(newest);
+      }
+      return;
+    }
+
+    if (latestAlertIdRef.current !== newest.id) {
+      latestAlertIdRef.current = newest.id;
+      if (!alreadyDismissed) {
+        triggerIncomingAlertRing(newest);
+      }
+    }
+  }
+
   async function loadDashboardData(silent = false) {
     if (!silent) setLoading(true);
 
@@ -466,37 +621,8 @@ export default function DashboardPage() {
     const authHeaders = getAuthHeaders();
 
     try {
-      // 1. Check incoming calls in background
-      if (ownerCallStatusRef.current === 'IDLE') {
-        fetch(`/api/calls?t=${Date.now()}`, {
-          credentials: 'include',
-          cache: 'no-store',
-          headers: authHeaders,
-        })
-          .then((r) => r.json())
-          .then((callData) => {
-            if (callData?.success && callData?.incomingCall) {
-              updateCallState('RINGING', callData.incomingCall);
-              startContinuousRing();
-            }
-          })
-          .catch(() => {});
-      } else if (incomingCallRef.current) {
-        fetch(`/api/calls/${incomingCallRef.current.id}?t=${Date.now()}`, {
-          credentials: 'include',
-          cache: 'no-store',
-          headers: authHeaders,
-        })
-          .then((r) => r.json())
-          .then((statusData) => {
-            if (statusData?.status === 'ENDED') {
-              cleanupOwnerCall();
-            }
-          })
-          .catch(() => {});
-      }
+      pollIncomingCalls(authHeaders);
 
-      // 2. Fetch owner & shared vehicles & alerts
       const res = await fetch(`/api/owner/vehicles?t=${Date.now()}`, {
         credentials: 'include',
         cache: 'no-store',
@@ -505,11 +631,11 @@ export default function DashboardPage() {
       });
 
       if (res.status === 401) {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('whopark_token');
-          window.location.replace('/login');
-        } else {
+        if (globalThis.window === undefined) {
           router.replace('/login');
+        } else {
+          localStorage.removeItem('whopark_token');
+          globalThis.location.replace('/login');
         }
         return;
       }
@@ -520,33 +646,10 @@ export default function DashboardPage() {
         const incomingAlerts: AlertItem[] = data.alerts || [];
         setAlerts(incomingAlerts);
         if (data.user) setUserInfo(data.user);
-
-        if (incomingAlerts.length > 0) {
-          const newest = incomingAlerts[0];
-          const ageMs = Date.now() - new Date(newest.createdAt).getTime();
-          const isRecentUnreplied = ageMs < 5 * 60 * 1000 && !newest.ownerReply;
-          const alreadyDismissed =
-            typeof window !== 'undefined' &&
-            localStorage.getItem(`whopark_dismissed_${newest.id}`) === '1';
-
-          if (isFirstLoadRef.current) {
-            latestAlertIdRef.current = newest.id;
-            isFirstLoadRef.current = false;
-            if (isRecentUnreplied && !alreadyDismissed) {
-              triggerIncomingAlertRing(newest);
-            }
-          } else if (latestAlertIdRef.current !== newest.id) {
-            latestAlertIdRef.current = newest.id;
-            if (!alreadyDismissed) {
-              triggerIncomingAlertRing(newest);
-            }
-          }
-        } else {
-          isFirstLoadRef.current = false;
-        }
+        evaluateNewAlerts(incomingAlerts);
       }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') {
+    } catch (err: unknown) {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
         console.error('Dashboard load error:', err);
       }
     } finally {
@@ -559,8 +662,8 @@ export default function DashboardPage() {
     if (Capacitor.isNativePlatform()) {
       registerNativeAndroidPush();
     } else if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
+      globalThis.window !== undefined &&
+      'Notification' in globalThis &&
       Notification.permission === 'granted'
     ) {
       setAlertsActivated(true);
@@ -588,10 +691,10 @@ export default function DashboardPage() {
       });
     } catch {}
 
-    if (typeof window !== 'undefined') {
+    if (globalThis.window !== undefined) {
       localStorage.removeItem('whopark_token');
       sessionStorage.setItem('just_logged_out', '1');
-      window.location.href = '/';
+      globalThis.location.href = '/';
     }
   }
 
@@ -609,13 +712,13 @@ export default function DashboardPage() {
         alert(data.error || 'Failed to delete account');
         return;
       }
-      if (typeof window !== 'undefined') {
+      if (globalThis.window !== undefined) {
         localStorage.removeItem('whopark_token');
         sessionStorage.setItem('just_logged_out', '1');
-        window.location.href = '/';
+        globalThis.location.href = '/';
       }
-    } catch (err: any) {
-      alert(err?.message || 'Error deleting account');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error deleting account');
     } finally {
       setIsDeletingAccount(false);
     }
@@ -653,7 +756,7 @@ export default function DashboardPage() {
     setShowAddModal(true);
   }
 
-  async function handleAddVehicle(e: React.FormEvent) {
+  async function handleAddVehicle(e: SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     setIsSubmitting(true);
     try {
@@ -665,15 +768,13 @@ export default function DashboardPage() {
           ...getAuthHeaders(),
         },
         body: JSON.stringify({
-          plateNumber: newPlate,
-          makeModel: newModel,
+          makeModel: newModel.trim() || 'My Vehicle',
           emergencyContact: newEmergency,
         }),
       });
       const data = await res.json();
       if (res.ok) {
         setShowAddModal(false);
-        setNewPlate('');
         setNewModel('');
         setNewEmergency('');
         loadDashboardData(false);
@@ -681,16 +782,16 @@ export default function DashboardPage() {
         setShowAddModal(false);
         router.push('/upgrade');
       } else {
-        alert(data.error || 'Failed to add vehicle');
+        alert(data.error || 'Failed to create sticker');
       }
-    } catch (err: any) {
-      alert(err.message);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to create sticker');
     } finally {
       setIsSubmitting(false);
     }
   }
 
-  async function handleSaveShare(e: React.FormEvent) {
+  async function handleSaveShare(e: SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!shareVehicle) return;
     setSavingShare(true);
@@ -708,15 +809,15 @@ export default function DashboardPage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        alert(data.error || 'Could not assign email to sticker');
-      } else {
+      if (res.ok) {
         setShareVehicle(null);
         setShareEmail('');
         loadDashboardData(false);
+      } else {
+        alert(data.error || 'Could not assign email to sticker');
       }
-    } catch (err: any) {
-      alert(err?.message || 'Error assigning driver');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error assigning driver');
     } finally {
       setSavingShare(false);
     }
@@ -730,8 +831,8 @@ export default function DashboardPage() {
         headers: getAuthHeaders(),
       });
       loadDashboardData(false);
-    } catch (err: any) {
-      alert(err?.message || 'Could not remove assigned driver');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Could not remove assigned driver');
     }
   }
 
@@ -750,16 +851,10 @@ export default function DashboardPage() {
     userInfo?.ownedVehiclesCount ??
     vehiclesList.filter((v) => v.isOwner !== false).length;
   const hasSharedOnlyVehicles = !userInfo?.isPlanActive && vehiclesList.length > 0;
+  const planSummary = getPlanSummary(userInfo, hasSharedOnlyVehicles);
 
   return (
-    <main
-      onClick={() => {
-        if (!alertsActivated && unlockAudio()) {
-          setAlertsActivated(true);
-        }
-      }}
-      className="min-h-screen bg-[#FFFDF2] text-neutral-950 pt-5 pb-32 px-4 sm:px-6 lg:px-8 selection:bg-yellow-300"
-    >
+    <main className="min-h-screen bg-[#FFFDF2] text-neutral-950 pt-5 pb-32 px-4 sm:px-6 lg:px-8 selection:bg-yellow-300">
       <div className="max-w-4xl mx-auto">
         {/* Clean Top Header Bar */}
         <nav className="flex items-center justify-between bg-white border-2 border-neutral-950 px-4 py-3 rounded-2xl shadow-[4px_4px_0px_#0a0a0a] mb-6">
@@ -825,10 +920,7 @@ export default function DashboardPage() {
             {!isInstalled && (
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleInstallApp();
-                }}
+                onClick={handleInstallApp}
                 className="bg-neutral-950 hover:bg-neutral-800 text-yellow-400 font-bold text-xs px-3.5 py-2 rounded-xl transition"
               >
                 Install App
@@ -837,10 +929,7 @@ export default function DashboardPage() {
 
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleEnableAlerts();
-              }}
+              onClick={handleEnableAlerts}
               className="bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 text-neutral-950 font-bold text-xs px-3.5 py-2 rounded-xl border-2 border-neutral-950 shadow-[2px_2px_0px_#0a0a0a] transition"
             >
               {alertsActivated ? 'Test Ring' : 'Enable Alerts'}
@@ -853,24 +942,16 @@ export default function DashboardPage() {
           <div>
             <div className="flex items-center gap-2">
               <span className="bg-yellow-300 border-2 border-neutral-950 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase">
-                {userInfo?.isPlanActive
-                  ? `✅ ${userInfo.plan} ACTIVE`
-                  : hasSharedOnlyVehicles
-                  ? '👨‍👩‍👧 FAMILY / SHARED STICKER ACTIVE'
-                  : '⚠️ NO ACTIVE PLAN'}
+                {planSummary.badge}
               </span>
               {userInfo?.isPlanActive && (
                 <span className="text-xs font-black text-stone-600">
-                  ({ownedCount} / {userInfo.maxVehicles} Vehicles Used)
+                  ({ownedCount} / {userInfo.maxVehicles} Stickers Used)
                 </span>
               )}
             </div>
             <p className="text-xs font-bold text-stone-600 mt-1">
-              {userInfo?.isPlanActive && userInfo?.planExpiresAt
-                ? `Valid until ${new Date(userInfo.planExpiresAt).toLocaleDateString('en-IN')} • Renew anytime without changing your sticker`
-                : hasSharedOnlyVehicles
-                ? 'You are receiving live alerts & calls for a shared family vehicle sticker.'
-                : 'Activate a 1-year plan (₹199 / ₹299 / ₹999) to register your vehicle & receive live alerts.'}
+              {planSummary.description}
             </p>
           </div>
 
@@ -878,11 +959,7 @@ export default function DashboardPage() {
             href="/upgrade"
             className="bg-yellow-400 hover:bg-yellow-300 border-2 border-neutral-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-[3px_3px_0px_#0a0a0a] transition"
           >
-            {userInfo?.isPlanActive
-              ? '⚡ Upgrade / Renew Plan'
-              : hasSharedOnlyVehicles
-              ? '➕ Get Own Plan'
-              : '🚀 Activate Plan →'}
+            {planSummary.ctaLabel}
           </Link>
         </div>
 
@@ -898,10 +975,10 @@ export default function DashboardPage() {
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
-              {userInfo?.fullName ? `${userInfo.fullName}'s Vehicles` : 'My Vehicles'}
+              {userInfo?.fullName ? `${userInfo.fullName}'s Stickers` : 'My Stickers'}
             </h1>
             <p className="text-xs text-neutral-500 font-medium mt-1">
-              {vehiclesList.length} {vehiclesList.length === 1 ? 'vehicle' : 'vehicles'} active •{' '}
+              {vehiclesList.length} {vehiclesList.length === 1 ? 'sticker' : 'stickers'} active •{' '}
               {alerts.length} {alerts.length === 1 ? 'alert' : 'alerts'} in last 24h
             </p>
           </div>
@@ -910,7 +987,7 @@ export default function DashboardPage() {
             onClick={handleOpenAddVehicle}
             className="w-full sm:w-auto bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 text-neutral-950 font-black text-sm px-5 py-3 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition"
           >
-            + Add Vehicle
+            + Add Sticker
           </button>
         </header>
 
@@ -928,118 +1005,121 @@ export default function DashboardPage() {
               <div className="w-12 h-12 rounded-2xl bg-yellow-300 border-2 border-neutral-950 flex items-center justify-center text-2xl mx-auto mb-3">
                 🚘
               </div>
-              <p className="text-base font-black text-neutral-950">No vehicles registered yet</p>
+              <p className="text-base font-black text-neutral-950">No QR stickers created yet</p>
               <p className="text-neutral-500 font-medium text-xs mt-1 max-w-xs mx-auto">
-                Add your car or bike plate number to generate your private windshield QR sticker.
+                Give your vehicle a nickname (like &ldquo;White Swift&rdquo; or &ldquo;Office Bike&rdquo;) to generate a private windshield QR sticker.
               </p>
               <button
                 onClick={handleOpenAddVehicle}
                 className="mt-4 inline-block bg-yellow-400 hover:bg-yellow-300 text-neutral-950 font-bold text-xs px-5 py-2.5 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a]"
               >
-                + Register First Vehicle
+                + Create First Sticker
               </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {vehiclesList.map((veh) => (
-                <div
-                  key={veh.id}
-                  className="bg-white rounded-3xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] p-5 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="inline-flex items-center gap-1.5 bg-yellow-300 text-neutral-950 text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-neutral-950">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                        {veh.isOwner === false ? 'Shared Sticker' : 'Active Sticker'}
-                      </span>
-                      <span className="font-mono text-xs font-bold text-neutral-500">
-                        /{veh.tagSlug}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4 bg-[#FFFDF2] border-2 border-neutral-950 p-3.5 rounded-2xl">
-                      <div>
-                        <h3 className="text-xl sm:text-2xl font-black text-neutral-950 tracking-wider font-mono">
-                          {veh.plateNumber}
-                        </h3>
-                        <p className="text-xs font-semibold text-neutral-600 mt-0.5">
-                          {veh.makeModel || 'Registered Vehicle'}
-                        </p>
-                        <p className="text-[11px] text-neutral-500 mt-2">
-                          Scan to alert privately
-                        </p>
+              {vehiclesList.map((veh) => {
+                const stickerTitle = getStickerTitle(veh);
+                return (
+                  <div
+                    key={veh.id}
+                    className="bg-white rounded-3xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] p-5 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="inline-flex items-center gap-1.5 bg-yellow-300 text-neutral-950 text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-neutral-950">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                          <span>{veh.isOwner === false ? 'Shared Sticker' : 'Active Sticker'}</span>
+                        </span>
+                        <span className="font-mono text-xs font-bold text-neutral-500">
+                          /{veh.tagSlug}
+                        </span>
                       </div>
 
-                      <div className="bg-white p-2 rounded-xl border-2 border-neutral-950 shrink-0 shadow-[2px_2px_0px_#0a0a0a]">
-                        <img
-                          src={`/api/qr/image/${veh.tagSlug}?origin=${encodeURIComponent(appOrigin)}`}
-                          alt={`QR Code for ${veh.plateNumber}`}
-                          className="w-20 h-20 object-contain"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Family / Driver Email Assignment Strip (Root Owner Only) */}
-                    {veh.isOwner !== false && (
-                      <div className="mt-3 bg-yellow-50 border border-neutral-950 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                        <div className="text-[11px] truncate">
-                          {veh.sharedWithEmail ? (
-                            <span className="font-bold text-neutral-950">
-                              📲 Alerts → <strong>{veh.sharedWithEmail}</strong>
-                              {veh.notifyOwnerToo ? ' + You' : ''}
-                            </span>
-                          ) : (
-                            <span className="text-neutral-600 font-medium">
-                              Alerts ring only your account
-                            </span>
-                          )}
+                      <div className="flex items-center justify-between gap-4 bg-[#FFFDF2] border-2 border-neutral-950 p-3.5 rounded-2xl">
+                        <div>
+                          <h3 className="text-lg sm:text-xl font-black text-neutral-950 tracking-tight">
+                            {stickerTitle}
+                          </h3>
+                          <p className="text-xs font-mono font-bold text-neutral-600 mt-0.5">
+                            Tag ID: #{veh.tagSlug.toUpperCase()}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 mt-2">
+                            Plate-free • Scan to alert privately
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShareVehicle(veh);
-                              setShareEmail(veh.sharedWithEmail || '');
-                              setNotifyOwnerToo(veh.notifyOwnerToo ?? false);
-                            }}
-                            className="bg-white hover:bg-yellow-200 border border-neutral-950 font-bold text-[11px] px-2.5 py-1 rounded-lg transition"
-                          >
-                            {veh.sharedWithEmail ? 'Edit' : '+ Assign Email'}
-                          </button>
-                          {veh.sharedWithEmail && (
+                        <div className="bg-white p-2 rounded-xl border-2 border-neutral-950 shrink-0 shadow-[2px_2px_0px_#0a0a0a]">
+                          <img
+                            src={`/api/qr/image/${veh.tagSlug}?origin=${encodeURIComponent(appOrigin)}`}
+                            alt={`QR Code for ${stickerTitle}`}
+                            className="w-20 h-20 object-contain"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Family / Driver Email Assignment Strip (Root Owner Only) */}
+                      {veh.isOwner !== false && (
+                        <div className="mt-3 bg-yellow-50 border border-neutral-950 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="text-[11px] truncate">
+                            {veh.sharedWithEmail ? (
+                              <span className="font-bold text-neutral-950">
+                                📲 Alerts → <strong>{veh.sharedWithEmail}</strong>
+                                {veh.notifyOwnerToo ? ' + You' : ''}
+                              </span>
+                            ) : (
+                              <span className="text-neutral-600 font-medium">
+                                Alerts ring only your account
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => handleRemoveShare(veh.id)}
-                              className="text-[11px] font-bold text-rose-600 hover:text-rose-800 px-1"
-                              title="Remove assigned email"
+                              onClick={() => {
+                                setShareVehicle(veh);
+                                setShareEmail(veh.sharedWithEmail || '');
+                                setNotifyOwnerToo(veh.notifyOwnerToo ?? false);
+                              }}
+                              className="bg-white hover:bg-yellow-200 border border-neutral-950 font-bold text-[11px] px-2.5 py-1 rounded-lg transition"
                             >
-                              ✕
+                              {veh.sharedWithEmail ? 'Edit' : '+ Assign Email'}
                             </button>
-                          )}
+                            {veh.sharedWithEmail && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveShare(veh.id)}
+                                className="text-[11px] font-bold text-rose-600 hover:text-rose-800 px-1"
+                                title="Remove assigned email"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
 
-                  <div className="mt-4 flex items-center gap-2.5">
-                    <Link
-                      href={`/dashboard/sticker/${veh.tagSlug}`}
-                      className="flex-1 text-center bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 text-neutral-950 font-bold text-xs py-3 px-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] transition"
-                    >
-                      Print Sticker Card
-                    </Link>
-                    <a
-                      href={`/api/qr/image/${veh.tagSlug}?origin=${encodeURIComponent(appOrigin)}`}
-                      download={`${veh.plateNumber}-QR.png`}
-                      className="bg-white hover:bg-neutral-50 active:translate-y-0.5 text-neutral-950 font-bold text-xs py-3 px-3.5 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] transition"
-                      title="Download Raw QR PNG"
-                    >
-                      PNG
-                    </a>
+                    <div className="mt-4 flex items-center gap-2.5">
+                      <Link
+                        href={`/dashboard/sticker/${veh.tagSlug}`}
+                        className="flex-1 text-center bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 text-neutral-950 font-bold text-xs py-3 px-3 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] transition"
+                      >
+                        Print Sticker Card
+                      </Link>
+                      <a
+                        href={`/api/qr/image/${veh.tagSlug}?origin=${encodeURIComponent(appOrigin)}`}
+                        download={`WHOPARK-${veh.tagSlug}.png`}
+                        className="bg-white hover:bg-neutral-50 active:translate-y-0.5 text-neutral-950 font-bold text-xs py-3 px-3.5 rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#0a0a0a] transition"
+                        title="Download Raw QR PNG"
+                      >
+                        PNG
+                      </a>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -1055,7 +1135,7 @@ export default function DashboardPage() {
             </div>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-neutral-950 bg-yellow-300 border border-neutral-950 px-2.5 py-0.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-              Live
+              <span>Live</span>
             </span>
           </div>
 
@@ -1069,56 +1149,93 @@ export default function DashboardPage() {
               </div>
             ) : (
               <div className="divide-y-2 divide-neutral-200">
-                {alerts.map((al) => (
-                  <div
-                    key={al.id}
-                    className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-yellow-50/60 transition"
-                  >
-                    <div className="flex items-start sm:items-center gap-3">
-                      <span className="w-10 h-10 rounded-xl bg-yellow-100 border border-neutral-950 flex items-center justify-center text-xl shrink-0">
-                        {al.alertType === 'OBSTRUCTION' && '🚗'}
-                        {al.alertType === 'HEADLIGHTS' && '💡'}
-                        {al.alertType === 'EMERGENCY' && '🚨'}
-                        {!['OBSTRUCTION', 'HEADLIGHTS', 'EMERGENCY'].includes(al.alertType) && '🔔'}
-                      </span>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {al.plateNumber && (
-                            <span className="font-mono text-xs font-black bg-yellow-400 px-2 py-0.5 rounded border border-neutral-950 text-neutral-950">
-                              {al.plateNumber}
-                            </span>
+                {alerts.map((al) => {
+                  const stickerBadge = getAlertStickerBadge(al);
+                  return (
+                    <div
+                      key={al.id}
+                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-yellow-50/60 transition"
+                    >
+                      <div className="flex items-start sm:items-center gap-3">
+                        <span className="w-10 h-10 rounded-xl bg-yellow-100 border border-neutral-950 flex items-center justify-center text-xl shrink-0">
+                          {getAlertIcon(al.alertType)}
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {stickerBadge && (
+                              <span className="text-xs font-black bg-yellow-400 px-2 py-0.5 rounded border border-neutral-950 text-neutral-950">
+                                {stickerBadge}
+                              </span>
+                            )}
+                            <p className="font-bold text-neutral-950 text-sm">
+                              {getAlertTitle(al.alertType)}
+                            </p>
+                          </div>
+                          {al.ownerReply && (
+                            <p className="text-xs font-bold text-emerald-700 mt-1">
+                              Replied: &ldquo;{al.ownerReply}&rdquo;
+                            </p>
                           )}
-                          <p className="font-bold text-neutral-950 text-sm">
-                            {al.alertType === 'OBSTRUCTION' && 'Car blocking path'}
-                            {al.alertType === 'HEADLIGHTS' && 'Headlights or window open'}
-                            {al.alertType === 'EMERGENCY' && 'Urgent tow / emergency'}
-                            {!['OBSTRUCTION', 'HEADLIGHTS', 'EMERGENCY'].includes(al.alertType) &&
-                              al.alertType}
+                          <p className="text-[11px] font-medium text-neutral-500 mt-0.5">
+                            {new Date(al.createdAt).toLocaleString('en-IN', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
                           </p>
                         </div>
-                        {al.ownerReply && (
-                          <p className="text-xs font-bold text-emerald-700 mt-1">
-                            Replied: &ldquo;{al.ownerReply}&rdquo;
-                          </p>
-                        )}
-                        <p className="text-[11px] font-medium text-neutral-500 mt-0.5">
-                          {new Date(al.createdAt).toLocaleString('en-IN', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </p>
                       </div>
-                    </div>
 
-                    <span className="inline-block self-start sm:self-auto bg-neutral-100 text-neutral-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-neutral-300">
-                      {al.status}
-                    </span>
-                  </div>
-                ))}
+                      <span className="inline-block self-start sm:self-auto bg-neutral-100 text-neutral-800 text-[11px] font-bold px-2.5 py-1 rounded-full border border-neutral-300">
+                        {al.status}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         </section>
+
+        {/* Account & Privacy Management (Google Play Policy Requirement) */}
+        <section className="mt-10">
+          <div className="bg-white rounded-3xl border-2 border-neutral-950 p-5 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-neutral-950">Account &amp; Data Management</h3>
+              <p className="text-xs text-neutral-500 font-medium mt-0.5">
+                Permanently delete your WHO PARK account, QR stickers, and push tokens.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteConfirmText('');
+                setShowDeleteModal(true);
+              }}
+              className="self-start sm:self-auto bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs px-4 py-2.5 rounded-xl border-2 border-rose-600 transition shrink-0"
+            >
+              Delete Account
+            </button>
+          </div>
+        </section>
+
+        {/* Legal & Play Store Compliance Links */}
+        <footer className="mt-8 pb-4 flex flex-wrap items-center justify-center gap-4 text-xs font-bold text-neutral-500">
+          <Link href="/privacy" className="hover:text-neutral-950 underline">
+            Privacy Policy
+          </Link>
+          <span>•</span>
+          <Link href="/terms" className="hover:text-neutral-950 underline">
+            Terms of Service
+          </Link>
+          <span>•</span>
+          <Link href="/delete-account" className="hover:text-neutral-950 underline">
+            Delete Account
+          </Link>
+          <span>•</span>
+          <Link href="/contact" className="hover:text-neutral-950 underline">
+            Contact Us
+          </Link>
+        </footer>
       </div>
 
       {/* Floating Bottom Scan Button */}
@@ -1146,21 +1263,19 @@ export default function DashboardPage() {
               Incoming Vehicle Alert
             </span>
 
-            {ringingAlert.plateNumber && (
-              <div className="mt-2.5 bg-[#FFFDF2] border-2 border-neutral-950 rounded-xl py-1.5 px-4 font-mono font-black text-xl text-neutral-950 tracking-widest">
-                {ringingAlert.plateNumber}
+            {getAlertStickerBadge(ringingAlert) && (
+              <div className="mt-2.5 bg-[#FFFDF2] border-2 border-neutral-950 rounded-xl py-1.5 px-4 font-black text-lg text-neutral-950">
+                {getAlertStickerBadge(ringingAlert)}
               </div>
             )}
 
             <h3 className="text-base font-black text-neutral-950 mt-3">
-              {ringingAlert.alertType === 'OBSTRUCTION' && 'Your car is blocking someone!'}
-              {ringingAlert.alertType === 'HEADLIGHTS' && 'Headlights or window left open!'}
-              {ringingAlert.alertType === 'EMERGENCY' && 'Urgent tow / emergency alert!'}
+              {getRingHeadline(ringingAlert.alertType)}
             </h3>
 
             <div className="mt-4 text-left">
               <p className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider mb-2 text-center">
-                Tap a quick reply to respond & stop ring
+                Tap a quick reply to respond &amp; stop ring
               </p>
               <div className="space-y-2">
                 {QUICK_REPLIES.map((reply) => (
@@ -1193,22 +1308,26 @@ export default function DashboardPage() {
           <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-neutral-950 shadow-[8px_8px_0px_#0a0a0a]">
             <div className="flex items-center justify-between mb-1">
               <h3 className="text-xl font-black text-neutral-950">
-                Assign Sticker ({shareVehicle.plateNumber})
+                Assign Sticker ({getStickerTitle(shareVehicle)})
               </h3>
               <span className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center text-lg">
                 📧
               </span>
             </div>
             <p className="text-xs text-neutral-600 font-medium mt-1 mb-4">
-              Enter the Google email ID used to sign in on that mobile. They will receive live alerts & calls for this sticker without needing a separate plan.
+              Enter the Google email ID used to sign in on that mobile. They will receive live alerts &amp; calls for this sticker without needing a separate plan.
             </p>
 
             <form onSubmit={handleSaveShare} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                <label
+                  htmlFor="share-driver-email"
+                  className="block text-xs font-bold text-neutral-700 mb-1"
+                >
                   Driver Google Email ID *
                 </label>
                 <input
+                  id="share-driver-email"
                   type="email"
                   required
                   placeholder="familymember@gmail.com"
@@ -1218,14 +1337,18 @@ export default function DashboardPage() {
                 />
               </div>
 
-              <label className="flex items-center gap-2.5 text-xs font-bold text-neutral-800 cursor-pointer">
+              <label
+                htmlFor="notify-owner-too"
+                className="flex items-center gap-2.5 text-xs font-bold text-neutral-800 cursor-pointer"
+              >
                 <input
+                  id="notify-owner-too"
                   type="checkbox"
                   checked={notifyOwnerToo}
                   onChange={(e) => setNotifyOwnerToo(e.target.checked)}
                   className="w-4 h-4 accent-yellow-400"
                 />
-                Also ring my phone when this sticker is scanned
+                <span>Also ring my phone when this sticker is scanned</span>
               </label>
 
               <div className="pt-2 flex items-center gap-3">
@@ -1249,53 +1372,48 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Add Vehicle Modal */}
+      {/* Add Vehicle Sticker Modal (Plate-Free Privacy Mode) */}
       {showAddModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-neutral-950 shadow-[8px_8px_0px_#0a0a0a]">
             <div className="flex items-center justify-between mb-1">
-              <h3 className="text-xl font-black text-neutral-950">Add Vehicle</h3>
+              <h3 className="text-xl font-black text-neutral-950">Create QR Sticker</h3>
               <span className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center text-lg">
                 🚘
               </span>
             </div>
             <p className="text-xs text-neutral-500 font-medium mb-5">
-              Generate a unique private QR sticker for your windshield.
+              No vehicle registration number required. Choose a nickname to identify your sticker.
             </p>
 
             <form onSubmit={handleAddVehicle} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  License Plate *
+                <label
+                  htmlFor="add-vehicle-model"
+                  className="block text-xs font-bold text-neutral-700 mb-1"
+                >
+                  Vehicle Nickname / Label *
                 </label>
                 <input
+                  id="add-vehicle-model"
                   type="text"
                   required
-                  placeholder="MH 12 AB 1234"
-                  value={newPlate}
-                  onChange={(e) => setNewPlate(e.target.value.toUpperCase())}
-                  className="w-full bg-white text-neutral-950 placeholder:text-neutral-400 border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-black font-mono focus:outline-none focus:bg-yellow-50"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  Make & Model
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Tata Zest, Hyundai Creta"
+                  placeholder="e.g. White Swift, Dad's Activa, Office Car"
                   value={newModel}
                   onChange={(e) => setNewModel(e.target.value)}
-                  className="w-full bg-white text-neutral-950 placeholder:text-neutral-400 border-2 border-neutral-300 focus:border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none"
+                  className="w-full bg-white text-neutral-950 placeholder:text-neutral-400 border-2 border-neutral-950 rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:bg-yellow-50"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  Emergency Contact (Optional)
+                <label
+                  htmlFor="add-vehicle-emergency"
+                  className="block text-xs font-bold text-neutral-700 mb-1"
+                >
+                  Emergency Contact Note (Optional)
                 </label>
                 <input
+                  id="add-vehicle-emergency"
                   type="tel"
                   placeholder="+91 98765 00000"
                   value={newEmergency}
@@ -1336,13 +1454,17 @@ export default function DashboardPage() {
               </span>
             </div>
             <p className="text-xs text-neutral-600 font-medium mt-1 mb-4">
-              This will permanently delete your account, all registered vehicles, QR stickers, and active plan. This action cannot be undone.
+              This will permanently delete your account, all QR stickers, and active plan. This action cannot be undone.
             </p>
 
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
+            <label
+              htmlFor="delete-account-confirm"
+              className="block text-xs font-bold text-neutral-700 mb-1"
+            >
               Type <span className="font-mono font-black text-neutral-950">DELETE</span> to confirm:
             </label>
             <input
+              id="delete-account-confirm"
               type="text"
               placeholder="DELETE"
               value={deleteConfirmText}
@@ -1378,7 +1500,9 @@ export default function DashboardPage() {
       />
 
       {/* Hidden Remote Audio Player for Anonymous Voice Calls */}
-      <audio ref={ownerAudioRef} autoPlay playsInline />
+      <audio ref={ownerAudioRef} autoPlay>
+        <track kind="captions" />
+      </audio>
 
       {/* Incoming / Connected Anonymous Voice Call Modal */}
       {incomingCall && ownerCallStatus !== 'IDLE' && (
@@ -1392,8 +1516,8 @@ export default function DashboardPage() {
                 ? 'Incoming Private Call'
                 : '● Private Call Connected'}
             </p>
-            <h3 className="text-2xl font-black font-mono mt-1 text-neutral-950">
-              {incomingCall.plateNumber}
+            <h3 className="text-xl font-black mt-1 text-neutral-950">
+              {getCallDisplayTitle(incomingCall)}
             </h3>
 
             {ownerCallStatus === 'CONNECTED' && (
@@ -1460,29 +1584,8 @@ export default function DashboardPage() {
               </button>
             </div>
           </div>
-          
         </div>
-        
       )}
-
-      {/* Legal & Play Store Compliance Links */}
-        <footer className="mt-8 pb-4 flex flex-wrap items-center justify-center gap-4 text-xs font-bold text-neutral-500">
-          <Link href="/privacy" className="hover:text-neutral-950 underline">
-            Privacy Policy
-          </Link>
-          <span>•</span>
-          <Link href="/terms" className="hover:text-neutral-950 underline">
-            Terms of Service
-          </Link>
-          <span>•</span>
-          <Link href="/delete-account" className="hover:text-neutral-950 underline">
-            Delete Account
-          </Link>
-          <span>•</span>
-          <Link href="/contact" className="hover:text-neutral-950 underline">
-            Contact Us
-          </Link>
-        </footer>
     </main>
   );
 }

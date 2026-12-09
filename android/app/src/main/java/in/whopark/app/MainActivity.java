@@ -97,11 +97,10 @@ public class MainActivity extends BridgeActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.RECORD_AUDIO);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                needed.add(Manifest.permission.POST_NOTIFICATIONS);
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
 
         if (!needed.isEmpty()) {
@@ -174,38 +173,45 @@ public class MainActivity extends BridgeActivity {
 
     private void syncNativeFcmTokenToServer() {
         FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
-            if (!task.isSuccessful() || task.getResult() == null) {
+            if (task.isSuccessful() && task.getResult() != null) {
+                new Thread(() -> uploadFcmTokenInBackground(task.getResult())).start();
+            }
+        });
+    }
+
+    private void uploadFcmTokenInBackground(String fcmToken) {
+        try {
+            String cookies = getSessionCookies();
+            if (cookies == null || cookies.isEmpty()) {
                 return;
             }
 
-            String fcmToken = task.getResult();
+            int code = postToken("https://app.whopark.in/api/push/subscribe", cookies, fcmToken);
+            if (isRedirect(code)) {
+                code = postToken("https://www.app.whopark.in/api/push/subscribe", cookies, fcmToken);
+            }
 
-            new Thread(() -> {
-                try {
-                    CookieManager cm = CookieManager.getInstance();
-                    cm.flush();
-                    String cookies = cm.getCookie("https://app.whopark.in");
-                    if (cookies == null || cookies.isEmpty()) {
-                        cookies = cm.getCookie("https://www.app.whopark.in");
-                    }
+            if (code == 200 && !hasSyncedThisSession) {
+                hasSyncedThisSession = true;
+                showToast("WHO PARK: Background Push Active!");
+            }
+        } catch (Exception ignored) {
+            // Network/cookie errors are retried on next onResume
+        }
+    }
 
-                    if (cookies == null || cookies.isEmpty()) {
-                        return;
-                    }
+    private String getSessionCookies() {
+        CookieManager cm = CookieManager.getInstance();
+        cm.flush();
+        String cookies = cm.getCookie("https://app.whopark.in");
+        if (cookies == null || cookies.isEmpty()) {
+            cookies = cm.getCookie("https://www.app.whopark.in");
+        }
+        return cookies;
+    }
 
-                    int code = postToken("https://app.whopark.in/api/push/subscribe", cookies, fcmToken);
-                    if (code == 307 || code == 308 || code == 301 || code == 302) {
-                        code = postToken("https://www.app.whopark.in/api/push/subscribe", cookies, fcmToken);
-                    }
-
-                    if (code == 200 && !hasSyncedThisSession) {
-                        hasSyncedThisSession = true;
-                        showToast("WHO PARK: Background Push Active!");
-                    }
-                } catch (Exception ignored) {
-                }
-            }).start();
-        });
+    private boolean isRedirect(int statusCode) {
+        return statusCode == 301 || statusCode == 302 || statusCode == 307 || statusCode == 308;
     }
 
     private int postToken(String endpointUrl, String cookies, String fcmToken) throws Exception {
