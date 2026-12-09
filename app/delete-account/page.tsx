@@ -4,9 +4,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 
+type DeletionStatus = 'IDLE' | 'LOADING' | 'DONE' | 'UNAUTH' | 'ERROR';
+
 export default function DeleteAccountPublicPage() {
   const [confirmText, setConfirmText] = useState('');
-  const [status, setStatus] = useState<'IDLE' | 'LOADING' | 'DONE' | 'UNAUTH' | 'ERROR'>('IDLE');
+  const [status, setStatus] = useState<DeletionStatus>('IDLE');
   const [errorMsg, setErrorMsg] = useState('');
 
   async function handleDelete() {
@@ -16,7 +18,7 @@ export default function DeleteAccountPublicPage() {
 
     try {
       const token =
-        typeof window !== 'undefined' ? localStorage.getItem('whopark_token') : null;
+        globalThis.window === undefined ? null : localStorage.getItem('whopark_token');
 
       const res = await fetch('/api/auth/delete-account', {
         method: 'DELETE',
@@ -36,12 +38,12 @@ export default function DeleteAccountPublicPage() {
         return;
       }
 
-      if (typeof window !== 'undefined') {
+      if (globalThis.window !== undefined) {
         localStorage.removeItem('whopark_token');
       }
       setStatus('DONE');
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Network error');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Network error');
       setStatus('ERROR');
     }
   }
@@ -53,7 +55,7 @@ export default function DeleteAccountPublicPage() {
           <div className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center font-black">
             W
           </div>
-          <span className="font-black text-lg">WHO PARK — Account & Data Deletion</span>
+          <span className="font-black text-lg">WHO PARK — Account &amp; Data Deletion</span>
         </div>
 
         {status === 'DONE' ? (
@@ -83,10 +85,14 @@ export default function DeleteAccountPublicPage() {
             )}
 
             <div className="mt-5">
-              <label className="block text-xs font-bold text-neutral-700 mb-1.5">
+              <label
+                htmlFor="public-delete-confirm"
+                className="block text-xs font-bold text-neutral-700 mb-1.5"
+              >
                 Type <span className="font-mono font-black">DELETE</span> to permanently delete your account:
               </label>
               <input
+                id="public-delete-confirm"
                 type="text"
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}

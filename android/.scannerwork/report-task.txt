@@ -1,0 +1,6 @@
+projectKey=who-park
+serverUrl=http://localhost:9000
+serverVersion=26.9.0.129388
+dashboardUrl=http://localhost:9000/dashboard?id=who-park
+ceTaskId=c4e0ac3a-2c31-4c7c-8a4b-9e2ac52f77aa
+ceTaskUrl=http://localhost:9000/api/ce/task?id=c4e0ac3a-2c31-4c7c-8a4b-9e2ac52f77aa

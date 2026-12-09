@@ -1,18 +1,19 @@
 // app/login/page.tsx
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { signInWithPopup } from 'firebase/auth';
 import { webAuth, googleProvider } from '@/lib/firebaseClient';
 
-function getSafeRedirectTarget() {
-  if (typeof window === 'undefined') return '/dashboard';
-  const params = new URLSearchParams(window.location.search);
+function getSafeRedirectTarget(): string {
+  if (globalThis.window === undefined) return '/dashboard';
+  const params = new URLSearchParams(globalThis.location.search);
   const redirectTo = params.get('redirect');
-  return redirectTo && redirectTo.startsWith('/') ? redirectTo : '/dashboard';
+  return redirectTo?.startsWith('/') ? redirectTo : '/dashboard';
 }
 
 export default function LoginPage() {
@@ -27,7 +28,7 @@ export default function LoginPage() {
 
   // Auto-redirect to target page (e.g., /claim/[slug] or /dashboard) if already logged in
   useEffect(() => {
-    if (typeof window !== 'undefined' && localStorage.getItem('whopark_token')) {
+    if (globalThis.window !== undefined && localStorage.getItem('whopark_token')) {
       fetch('/api/owner/vehicles', { credentials: 'include' })
         .then((res) => {
           if (res.ok) {
@@ -66,13 +67,13 @@ export default function LoginPage() {
 
       setIdToken(token);
       await submitToBackend(token, '');
-    } catch (err: any) {
-      setError(err?.message || 'Google Sign-In was cancelled or failed.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.');
       setLoading(false);
     }
   }
 
-  async function handleCompleteSignup(e: React.FormEvent) {
+  async function handleCompleteSignup(e: SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
 
@@ -84,8 +85,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await submitToBackend(idToken, phone);
-    } catch (err: any) {
-      setError(err?.message || 'Registration failed.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Registration failed.');
       setLoading(false);
     }
   }
@@ -103,7 +104,7 @@ export default function LoginPage() {
     });
 
     const rawText = await res.text();
-    let data: any = {};
+    let data: Record<string, any> = {};
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
@@ -124,7 +125,7 @@ export default function LoginPage() {
       return;
     }
 
-    if (typeof window !== 'undefined' && data.token) {
+    if (globalThis.window !== undefined && data.token) {
       localStorage.setItem('whopark_token', data.token);
     }
 
@@ -175,7 +176,7 @@ export default function LoginPage() {
             className="w-full py-3.5 px-4 rounded-xl bg-yellow-400 hover:bg-yellow-300 active:translate-y-0.5 border-2 border-neutral-900 text-neutral-900 font-bold text-sm flex items-center justify-center gap-3 shadow-[3px_3px_0px_0px_#171717] transition disabled:opacity-50"
           >
             <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center">
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path
                   fill="#4285F4"
                   d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
@@ -194,7 +195,7 @@ export default function LoginPage() {
                 />
               </svg>
             </span>
-            {loading ? 'Signing in...' : 'Continue with Google'}
+            <span>{loading ? 'Signing in...' : 'Continue with Google'}</span>
           </button>
         ) : (
           <form onSubmit={handleCompleteSignup} className="space-y-4">
@@ -203,10 +204,14 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-neutral-700 mb-1">
+              <label
+                htmlFor="signup-full-name"
+                className="block text-xs font-bold text-neutral-700 mb-1"
+              >
                 Full Name
               </label>
               <input
+                id="signup-full-name"
                 type="text"
                 required
                 value={fullName}
@@ -217,7 +222,10 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-neutral-700 mb-1">
+              <label
+                htmlFor="signup-mobile-number"
+                className="block text-xs font-bold text-neutral-700 mb-1"
+              >
                 Mobile Number
               </label>
               <div className="flex">
@@ -225,12 +233,13 @@ export default function LoginPage() {
                   +91
                 </span>
                 <input
+                  id="signup-mobile-number"
                   type="tel"
                   inputMode="numeric"
                   maxLength={10}
                   required
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => setPhone(e.target.value.replaceAll(/\D/g, ''))}
                   placeholder="9876543210"
                   className="w-full px-3.5 py-2.5 rounded-r-xl bg-white border-2 border-neutral-900 focus:outline-none text-sm font-bold tracking-wide"
                 />
@@ -260,9 +269,19 @@ export default function LoginPage() {
         )}
       </div>
 
-      <p className="mt-6 text-xs text-neutral-500">
+      <p className="mt-6 text-xs text-neutral-500 text-center">
         Your mobile number stays private when someone scans your QR.
       </p>
+
+      <div className="mt-3 flex items-center gap-3 text-[11px] font-bold text-neutral-500">
+        <Link href="/privacy" className="underline hover:text-neutral-900">
+          Privacy Policy
+        </Link>
+        <span>•</span>
+        <Link href="/terms" className="underline hover:text-neutral-900">
+          Terms of Service
+        </Link>
+      </div>
     </div>
   );
 }

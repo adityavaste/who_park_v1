@@ -1,7 +1,7 @@
-// src/app/admin/page.tsx
+// app/admin/page.tsx
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
 
 interface StickerOrderItem {
@@ -17,6 +17,12 @@ interface StickerOrderItem {
   trackingNumber: string | null;
   createdAt: string;
   accountEmail: string | null;
+}
+
+function getDispatchBadgeClass(status: string): string {
+  if (status === 'DELIVERED') return 'bg-emerald-300';
+  if (status === 'SHIPPED') return 'bg-sky-300';
+  return 'bg-amber-300';
 }
 
 export default function AdminDashboardPage() {
@@ -128,14 +134,14 @@ export default function AdminDashboardPage() {
         throw new Error(json.error || 'Failed to update dispatch order.');
       }
       await refreshOrders();
-    } catch (err: any) {
-      alert(err?.message || 'Could not update order.');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Could not update order.');
     } finally {
       setUpdatingOrderId(null);
     }
   }
 
-  async function handleGenerateBulk(e: React.FormEvent) {
+  async function handleGenerateBulk(e: SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     setBulkError('');
     setGeneratingBulk(true);
@@ -160,8 +166,8 @@ export default function AdminDashboardPage() {
       router.push(
         `/admin/bulk-print?batch=${encodeURIComponent(json.batchName)}&slugs=${encodeURIComponent(slugs)}`
       );
-    } catch (err: any) {
-      setBulkError(err.message || 'Could not generate bulk stickers.');
+    } catch (err: unknown) {
+      setBulkError(err instanceof Error ? err.message : 'Could not generate bulk stickers.');
       setGeneratingBulk(false);
     }
   }
@@ -410,13 +416,9 @@ export default function AdminDashboardPage() {
 
                         <td className="py-3 px-3 whitespace-nowrap">
                           <span
-                            className={`px-2 py-0.5 rounded-md border border-neutral-950 font-black text-[11px] ${
-                              order.dispatchStatus === 'DELIVERED'
-                                ? 'bg-emerald-300'
-                                : order.dispatchStatus === 'SHIPPED'
-                                ? 'bg-sky-300'
-                                : 'bg-amber-300'
-                            }`}
+                            className={`px-2 py-0.5 rounded-md border border-neutral-950 font-black text-[11px] ${getDispatchBadgeClass(
+                              order.dispatchStatus
+                            )}`}
                           >
                             {order.dispatchStatus === 'PENDING_DISPATCH' && 'PENDING'}
                             {order.dispatchStatus === 'SHIPPED' && 'SHIPPED'}
@@ -518,10 +520,14 @@ export default function AdminDashboardPage() {
             className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
           >
             <div className="sm:col-span-6">
-              <label className="block text-[11px] font-black uppercase mb-1">
+              <label
+                htmlFor="bulk-batch-name"
+                className="block text-[11px] font-black uppercase mb-1"
+              >
                 Batch / Society / Garage Name
               </label>
               <input
+                id="bulk-batch-name"
                 type="text"
                 required
                 value={batchName}
@@ -532,10 +538,14 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-[11px] font-black uppercase mb-1">
+              <label
+                htmlFor="bulk-quantity"
+                className="block text-[11px] font-black uppercase mb-1"
+              >
                 Quantity (1–200)
               </label>
               <input
+                id="bulk-quantity"
                 type="number"
                 min={1}
                 max={200}
@@ -572,10 +582,13 @@ export default function AdminDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200 font-semibold">
-                  {batches.map((b: any, idx: number) => {
+                  {batches.map((b: any) => {
                     const unclaimed = Math.max(0, (b.total || 0) - (b.claimed || 0));
                     return (
-                      <tr key={idx} className="hover:bg-amber-50/60">
+                      <tr
+                        key={b.id || `${b.batchName}-${b.createdAt}`}
+                        className="hover:bg-amber-50/60"
+                      >
                         <td className="py-2 px-3 font-bold">{b.batchName}</td>
                         <td className="py-2 px-3">
                           <span className="bg-emerald-200 border border-neutral-950 px-2 py-0.5 rounded-md font-black">
@@ -603,6 +616,7 @@ export default function AdminDashboardPage() {
         <div className="bg-white border-2 border-neutral-950 rounded-2xl p-3 shadow-[3px_3px_0px_#0a0a0a]">
           <input
             type="text"
+            aria-label="Search users, vehicles, pincodes, or QR slugs"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="🔍 Search by user name, email, phone, plate number (MH12...), pincode, or QR slug..."
