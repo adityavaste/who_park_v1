@@ -1,4 +1,4 @@
-// src/app/api/payments/create-order/route.ts
+// app/api/payments/create-order/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import Razorpay from 'razorpay';
 import { getSession } from '@/lib/auth';
@@ -6,6 +6,12 @@ import { db } from '@/db';
 import { payments, users } from '@/db/schema';
 import { PLANS, PlanType, ShippingAddressInput } from '@/lib/plans';
 import { eq } from 'drizzle-orm';
+
+const SAFE_EMAIL_REGEX = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+
+function isValidEmail(email: string): boolean {
+  return email.length > 0 && email.length <= 254 && SAFE_EMAIL_REGEX.test(email);
+}
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -23,10 +29,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid plan selected.' }, { status: 400 });
     }
 
-    // Option A: Require valid delivery address for ₹299 plan before payment
+    // Require valid delivery address + email ID for physical sticker plans (SOLO_249 & PLUS_399)
     if (selectedPlan.includesPhysicalSticker) {
+      const cleanEmail = (shipping?.recipientEmail || '').trim().toLowerCase();
       if (
         !shipping?.recipientName?.trim() ||
+        !isValidEmail(cleanEmail) ||
         !shipping?.recipientPhone?.trim() ||
         !shipping?.addressLine?.trim() ||
         !shipping?.city?.trim() ||
@@ -34,7 +42,10 @@ export async function POST(req: NextRequest) {
         !/^\d{6}$/.test((shipping?.pincode || '').trim())
       ) {
         return NextResponse.json(
-          { error: 'Please fill a complete delivery address with a valid 6-digit pincode.' },
+          {
+            error:
+              'Please fill a complete delivery address with a valid email ID and 6-digit pincode.',
+          },
           { status: 400 }
         );
       }
@@ -64,6 +75,7 @@ export async function POST(req: NextRequest) {
       notes: {
         userId: session.userId,
         planType: selectedPlan.id,
+        stickerCount: String(selectedPlan.physicalStickerCount),
       },
     });
 
@@ -75,8 +87,9 @@ export async function POST(req: NextRequest) {
       status: 'CREATED',
       shippingSnapshot: selectedPlan.includesPhysicalSticker
         ? JSON.stringify({
-            plateNumber: shipping?.plateNumber?.toUpperCase().trim() || '',
+            vehicleLabel: (shipping?.vehicleLabel || shipping?.makeModel || '').trim(),
             recipientName: shipping!.recipientName.trim(),
+            recipientEmail: shipping!.recipientEmail.trim().toLowerCase(),
             recipientPhone: shipping!.recipientPhone.trim(),
             addressLine: shipping!.addressLine.trim(),
             city: shipping!.city.trim(),
@@ -99,10 +112,10 @@ export async function POST(req: NextRequest) {
         phone: user?.phone || '',
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[CREATE ORDER ERROR]', err);
     return NextResponse.json(
-      { error: err?.message || 'Could not initiate Razorpay order.' },
+      { error: err instanceof Error ? err.message : 'Could not initiate Razorpay order.' },
       { status: 500 }
     );
   }

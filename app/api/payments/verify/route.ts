@@ -1,11 +1,12 @@
-// src/app/api/payments/verify/route.ts
+// app/api/payments/verify/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { db } from '@/db';
-import { payments } from '@/db/schema';
+import { payments, users } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
 import { activatePaidOrder } from '@/lib/activateSubscription';
+import { PLANS, PlanType } from '@/lib/plans';
 
 function safeHexEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -81,9 +82,26 @@ export async function POST(req: NextRequest) {
       String(razorpay_payment_id)
     );
 
-    // 3. Sync physical sticker delivery details to Google Sheet for PLUS_299 orders (plate-free)
+    // 3. Sync physical sticker delivery details to Google Sheet for SOLO_249 & PLUS_399
+    const activePlanKey = (result.plan || planType) as PlanType;
+    const planMeta = PLANS[activePlanKey];
     const webhookUrl = process.env.GOOGLE_SHEETS_ORDER_WEBHOOK_URL;
-    if (webhookUrl && (planType === 'PLUS_299' || result.plan === 'PLUS_299') && shipping) {
+
+    if (webhookUrl && planMeta?.includesPhysicalSticker && shipping) {
+      let customerEmail = (shipping.recipientEmail || '').trim();
+      if (!customerEmail) {
+        const [userRecord] = await db
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, session.userId))
+          .limit(1);
+        customerEmail = userRecord?.email || '';
+      }
+
+      const stickerSuffix = `${planMeta.physicalStickerCount} Sticker${
+        planMeta.physicalStickerCount === 1 ? '' : 's'
+      }`;
+
       try {
         await fetch(webhookUrl, {
           method: 'POST',
@@ -91,9 +109,13 @@ export async function POST(req: NextRequest) {
           body: JSON.stringify({
             orderId: razorpay_order_id,
             paymentId: razorpay_payment_id,
-            plan: 'WHO PARK Plus + Sticker',
-            amount: 299,
-            vehicleLabel: shipping.vehicleLabel || shipping.makeModel || 'Plate-Free QR Tag',
+            email: customerEmail,
+            plan: `${planMeta.shortName} (${stickerSuffix})`,
+            amount: planMeta.priceInr,
+            vehiclePlate:
+              shipping.vehicleLabel ||
+              shipping.makeModel ||
+              `${stickerSuffix} (Plate-Free)`,
             receiverName: shipping.recipientName || '',
             mobileNumber: shipping.recipientPhone || '',
             pincode: shipping.pincode || '',

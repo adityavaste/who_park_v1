@@ -126,10 +126,10 @@ function getPlanSummary(
       ctaLabel: '➕ Get Own Plan',
     };
   }
-  return {
+ return {
     badge: '⚠️ NO ACTIVE PLAN',
     description:
-      'Activate a 1-year plan (₹199 / ₹299 / ₹999) to register your vehicle & receive live alerts.',
+      'Activate a 1-year plan (₹199 / ₹249 / ₹399 / ₹999) to register your vehicle & receive live alerts.',
     ctaLabel: '🚀 Activate Plan →',
   };
 }
