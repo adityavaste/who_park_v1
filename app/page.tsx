@@ -1,10 +1,18 @@
-// src/app/page.tsx
+// app/page.tsx
 'use client';
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import QrScannerModal from '@/components/QrScannerModal';
+import { PLANS, PlanType } from '@/lib/plans';
+
+const PLAN_ORDER: PlanType[] = [
+  'BASIC_199',
+  'SOLO_249',
+  'PLUS_399',
+  'BUSINESS_999',
+];
 
 export default function HomePage() {
   const router = useRouter();
@@ -12,27 +20,25 @@ export default function HomePage() {
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [tagCode, setTagCode] = useState('');
 
-  // Auto-redirect already logged-in users straight to /dashboard
- // Inside src/app/page.tsx
-useEffect(() => {
-  if (typeof window !== 'undefined' && sessionStorage.getItem('just_logged_out')) {
-    sessionStorage.removeItem('just_logged_out');
-    return;
-  }
+  useEffect(() => {
+    if (globalThis.window !== undefined && sessionStorage.getItem('just_logged_out')) {
+      sessionStorage.removeItem('just_logged_out');
+      return;
+    }
 
-  fetch('/api/owner/vehicles', {
-    credentials: 'include',
-    cache: 'no-store',
-  })
-    .then((res) => {
-      if (res.ok) {
-        router.replace('/dashboard');
-      } else if (typeof window !== 'undefined') {
-        localStorage.removeItem('whopark_token');
-      }
+    fetch('/api/owner/vehicles', {
+      credentials: 'include',
+      cache: 'no-store',
     })
-    .catch(() => {});
-}, [router]);
+      .then((res) => {
+        if (res.ok) {
+          router.replace('/dashboard');
+        } else if (globalThis.window !== undefined) {
+          localStorage.removeItem('whopark_token');
+        }
+      })
+      .catch(() => {});
+  }, [router]);
 
   function handleGoToVehicle(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +55,7 @@ useEffect(() => {
   return (
     <main className="min-h-screen bg-[#FFFDF2] text-neutral-950 flex flex-col justify-between px-4 py-5 sm:px-8 sm:py-7 selection:bg-yellow-300">
       {/* Minimal Top Bar */}
-      <header className="max-w-4xl w-full mx-auto flex items-center justify-between bg-white border-2 border-neutral-950 px-4 py-3 rounded-2xl shadow-[4px_4px_0px_#0a0a0a]">
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between bg-white border-2 border-neutral-950 px-4 py-3 rounded-2xl shadow-[4px_4px_0px_#0a0a0a]">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-yellow-400 border-2 border-neutral-950 flex items-center justify-center font-black text-base">
             W
@@ -68,12 +74,12 @@ useEffect(() => {
       </header>
 
       {/* Main Content */}
-      <section className="max-w-4xl w-full mx-auto my-10">
-        {/* Clean Hero + Interactive Sticker Preview */}
+      <section className="max-w-5xl w-full mx-auto my-10">
+        {/* Clean Hero */}
         <div className="text-center max-w-2xl mx-auto">
           <span className="inline-flex items-center gap-1.5 bg-yellow-200/80 border border-neutral-950 px-3 py-1 rounded-full text-xs font-bold tracking-wide mb-4">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Private QR Alerts • Zero Phone Number Exposure
+            Plate-Free QR Alerts • Zero Phone Number Exposure
           </span>
 
           <h1 className="text-4xl sm:text-6xl font-black tracking-tight leading-[1.08]">
@@ -84,11 +90,11 @@ useEffect(() => {
           </h1>
 
           <p className="mt-4 text-sm sm:text-base text-neutral-600 font-medium max-w-lg mx-auto">
-            Scan the WHO PARK windshield sticker to ring the owner instantly—no phone numbers shared on either side.
+            Scan the WHO PARK windshield sticker to ring the owner instantly—no phone numbers or license plates exposed.
           </p>
         </div>
 
-        {/* Two Simple, Focused Action Cards */}
+        {/* Two Action Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-10">
           {/* Card 1: Public Scanner */}
           <div className="bg-yellow-400 border-2 border-neutral-950 rounded-3xl p-6 sm:p-7 shadow-[6px_6px_0px_#0a0a0a] flex flex-col justify-between">
@@ -98,7 +104,7 @@ useEffect(() => {
                   📷
                 </span>
                 <span className="bg-white border border-neutral-950 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider">
-                  Scan & Ping
+                  Scan &amp; Ping
                 </span>
               </div>
 
@@ -112,6 +118,7 @@ useEffect(() => {
 
             <div className="mt-6 space-y-2.5">
               <button
+                type="button"
                 onClick={() => setIsScannerOpen(true)}
                 className="w-full bg-white hover:bg-neutral-50 active:translate-y-0.5 text-neutral-950 font-black text-sm sm:text-base py-3.5 px-5 rounded-2xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition flex items-center justify-between"
               >
@@ -121,6 +128,7 @@ useEffect(() => {
 
               {!showCodeInput ? (
                 <button
+                  type="button"
                   onClick={() => setShowCodeInput(true)}
                   className="w-full text-center text-xs font-bold text-neutral-900/80 hover:text-neutral-950 underline pt-1"
                 >
@@ -160,10 +168,10 @@ useEffect(() => {
               </div>
 
               <h2 className="text-2xl font-black tracking-tight">
-                My vehicle's & Sticker
+                My Vehicles &amp; Stickers
               </h2>
               <p className="text-sm text-neutral-600 font-medium mt-1.5 leading-relaxed">
-                Generate your free windshield QR sticker, receive loud instant alerts, and reply with one tap.
+                Create your plate-free QR sticker or order waterproof windshield stickers delivered to your doorstep.
               </p>
             </div>
 
@@ -177,7 +185,7 @@ useEffect(() => {
               </Link>
 
               <p className="text-center text-xs font-medium text-neutral-500 pt-1">
-                1-tap Google Sign-In • Free forever
+                1-tap Google Sign-In • Plans starting at ₹199/year
               </p>
             </div>
           </div>
@@ -204,24 +212,83 @@ useEffect(() => {
             <span className="font-bold text-neutral-800">Your phone rings privately</span>
           </div>
         </div>
+
+        {/* 4-Tier Pricing Section */}
+        <div id="pricing" className="mt-12">
+          <div className="text-center mb-6">
+            <span className="bg-yellow-300 border border-neutral-950 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider">
+              Simple Annual Plans
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-2">
+              Choose Digital Print or Doorstep Sticker Delivery
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {PLAN_ORDER.map((key) => {
+              const plan = PLANS[key];
+              const isPopular = plan.id === 'PLUS_399';
+              return (
+                <div
+                  key={plan.id}
+                  className={`rounded-3xl p-5 border-2 border-neutral-950 flex flex-col justify-between ${
+                    isPopular
+                      ? 'bg-yellow-400 shadow-[6px_6px_0px_#0a0a0a]'
+                      : 'bg-white shadow-[4px_4px_0px_#0a0a0a]'
+                  }`}
+                >
+                  <div>
+                    <span className="inline-block bg-white border border-neutral-950 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+                      {plan.badge}
+                    </span>
+                    <div className="mt-3 flex items-baseline gap-1">
+                      <span className="text-3xl font-black">₹{plan.priceInr}</span>
+                      <span className="text-xs font-bold text-neutral-700">/year</span>
+                    </div>
+                    <h3 className="font-black text-sm mt-1">{plan.shortName}</h3>
+
+                    <ul className="mt-4 space-y-2 text-xs font-semibold text-neutral-800">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-1.5">
+                          <span className="font-black">✓</span>
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <Link
+                    href="/login"
+                    className={`mt-5 w-full text-center font-black text-xs py-3 px-4 rounded-xl border-2 border-neutral-950 transition ${
+                      isPopular
+                        ? 'bg-neutral-950 text-yellow-400 hover:bg-neutral-800'
+                        : 'bg-yellow-400 text-neutral-950 hover:bg-yellow-300'
+                    }`}
+                  >
+                    Get Started →
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* Clean Footer */}
-     <footer className="mt-16 border-t-2 border-neutral-950 bg-white py-8 px-4">
-  <div className="max-w-4xl mx-auto flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs font-bold text-neutral-800">
-    <Link href="/privacy-policy" className="hover:underline">Privacy Policy</Link>
-    <Link href="/terms" className="hover:underline">Terms &amp; Conditions</Link>
-    <Link href="/refund-policy" className="hover:underline">Refund &amp; Cancellation</Link>
-    <Link href="/shipping-policy" className="hover:underline">Shipping Policy</Link>
-    <Link href="/disclaimer" className="hover:underline">Disclaimer</Link>
-    <Link href="/contact" className="hover:underline">Contact Us</Link>
-    <Link href="/delete-account" className="hover:underline">Delete Account</Link>
-  </div>
-  <p className="text-center text-xs text-neutral-500 font-semibold mt-4">
-    © 2026 WHO PARK • Pune, Maharashtra, India.
-  
-  </p>
-</footer>
+      <footer className="mt-16 border-t-2 border-neutral-950 bg-white py-8 px-4">
+        <div className="max-w-5xl mx-auto flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs font-bold text-neutral-800">
+          <Link href="/privacy-policy" className="hover:underline">Privacy Policy</Link>
+          <Link href="/terms" className="hover:underline">Terms &amp; Conditions</Link>
+          <Link href="/refund-policy" className="hover:underline">Refund &amp; Cancellation</Link>
+          <Link href="/shipping-policy" className="hover:underline">Shipping Policy</Link>
+          <Link href="/disclaimer" className="hover:underline">Disclaimer</Link>
+          <Link href="/contact" className="hover:underline">Contact Us</Link>
+          <Link href="/delete-account" className="hover:underline">Delete Account</Link>
+        </div>
+        <p className="text-center text-xs text-neutral-500 font-semibold mt-4">
+          © 2026 WHO PARK • Pune, Maharashtra, India.
+        </p>
+      </footer>
 
       {/* Live Camera QR Scanner Modal */}
       <QrScannerModal

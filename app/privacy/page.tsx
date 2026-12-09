@@ -110,7 +110,7 @@ export default function PrivacyPolicyPage() {
                 href="mailto:support@whopark.in"
                 className="underline font-bold text-neutral-950"
               >
-                support@whopark.in
+               whoparkindia@gmail.com
               </a>
               .
             </p>
