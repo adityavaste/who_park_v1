@@ -111,3 +111,12 @@ export const vehicleMembers = pgTable('vehicle_members', {
   notifyOwnerToo: boolean('notify_owner_too').default(false).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 });
+
+
+
+export const adminLoginAttempts = pgTable('admin_login_attempts', {
+  ipAddress: varchar('ip_address', { length: 64 }).primaryKey(),
+  failedCount: integer('failed_count').default(0).notNull(),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});

@@ -1,8 +1,18 @@
 // src/app/api/payments/verify/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import { db } from '@/db';
+import { payments } from '@/db/schema';
+import { and, eq } from 'drizzle-orm';
 import { getSession } from '@/lib/auth';
 import { activatePaidOrder } from '@/lib/activateSubscription';
+
+function safeHexEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -19,22 +29,59 @@ export async function POST(req: NextRequest) {
       shipping,
     } = await req.json();
 
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return NextResponse.json(
+        { error: 'Missing required payment verification fields.' },
+        { status: 400 }
+      );
+    }
+
     const secret = process.env.RAZORPAY_KEY_SECRET || '';
+    if (!secret) {
+      return NextResponse.json(
+        { error: 'Payment gateway not configured on server.' },
+        { status: 500 }
+      );
+    }
+
+    // 1. Verify the order belongs to the currently authenticated user
+    const [ownedOrder] = await db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.razorpayOrderId, String(razorpay_order_id)),
+          eq(payments.userId, session.userId)
+        )
+      )
+      .limit(1);
+
+    if (!ownedOrder) {
+      return NextResponse.json(
+        { error: 'Order not found for this account.' },
+        { status: 403 }
+      );
+    }
+
+    // 2. Timing-safe HMAC-SHA256 verification
     const expectedSignature = crypto
       .createHmac('sha256', secret)
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
-    if (expectedSignature !== razorpay_signature) {
+    if (!safeHexEquals(expectedSignature, String(razorpay_signature))) {
       return NextResponse.json(
         { error: 'Payment signature verification failed.' },
         { status: 400 }
       );
     }
 
-    const result = await activatePaidOrder(razorpay_order_id, razorpay_payment_id);
+    const result = await activatePaidOrder(
+      String(razorpay_order_id),
+      String(razorpay_payment_id)
+    );
 
-    // Sync physical sticker delivery details to Google Sheet for PLUS_299 orders
+    // 3. Sync physical sticker delivery details to Google Sheet for PLUS_299 orders (plate-free)
     const webhookUrl = process.env.GOOGLE_SHEETS_ORDER_WEBHOOK_URL;
     if (webhookUrl && (planType === 'PLUS_299' || result.plan === 'PLUS_299') && shipping) {
       try {
@@ -44,10 +91,9 @@ export async function POST(req: NextRequest) {
           body: JSON.stringify({
             orderId: razorpay_order_id,
             paymentId: razorpay_payment_id,
-            
             plan: 'WHO PARK Plus + Sticker',
             amount: 299,
-            vehiclePlate: shipping.plateNumber || '',
+            vehicleLabel: shipping.vehicleLabel || shipping.makeModel || 'Plate-Free QR Tag',
             receiverName: shipping.recipientName || '',
             mobileNumber: shipping.recipientPhone || '',
             pincode: shipping.pincode || '',
@@ -66,10 +112,10 @@ export async function POST(req: NextRequest) {
       plan: result.plan,
       planExpiresAt: result.planExpiresAt,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[VERIFY PAYMENT ERROR]', err);
     return NextResponse.json(
-      { error: err?.message || 'Could not verify payment.' },
+      { error: err instanceof Error ? err.message : 'Could not verify payment.' },
       { status: 500 }
     );
   }

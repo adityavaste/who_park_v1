@@ -1,5 +1,6 @@
 // src/app/layout.tsx
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
 import './globals.css';
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://app.whopark.in';
@@ -7,7 +8,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://app.whopark.in';
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   verification: {
-    google: 'google78e904329b6253ca.html',
+    google: '78e904329b6253ca',
   },
   title: {
     default: 'Who Park — Smart Car QR Sticker | Contact Parked Car Owner Privately',
@@ -70,74 +71,78 @@ export const metadata: Metadata = {
   },
 };
 
+const JSON_LD = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      name: 'Who Park',
+      url: 'https://whopark.in',
+    },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'Who Park',
+      url: 'https://whopark.in',
+      operatingSystem: 'Web, Android, iOS',
+      applicationCategory: 'UtilitiesApplication',
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'INR',
+      },
+      description:
+        'Who Park (whopark.in) is a QR-based vehicle parking alert platform allowing anyone to notify a parked car owner privately without exposing phone numbers.',
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'How can someone contact a parked car owner without their phone number?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'By scanning the Who Park QR sticker placed on the car windshield with any phone camera. It sends an instant ringtone and push alert to the owner without revealing either person’s mobile number.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Do people scanning a Who Park QR sticker need to download an app?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'No. Any standard smartphone camera or Google Lens opens whopark.in directly in the browser within seconds.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'How does Who Park prevent fake or spam alerts?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Who Park enforces a strict 5-minute cooldown per vehicle and a maximum limit of 10 alerts per day per scanner.',
+          },
+        },
+      ],
+    },
+  ],
+};
+
 export default function RootLayout({
   children,
-}: {
-  children: React.ReactNode;
-}) {
-  const jsonLd = {
-    '@context': 'https://schema.org',
-    '@graph': [
-      {
-        '@type': 'WebSite',
-        name: 'Who Park',
-        url: 'https://whopark.in',
-      },
-      {
-        '@type': 'SoftwareApplication',
-        name: 'Who Park',
-        url: 'https://whopark.in',
-        operatingSystem: 'Web, Android, iOS',
-        applicationCategory: 'UtilitiesApplication',
-        offers: {
-          '@type': 'Offer',
-          price: '0',
-          priceCurrency: 'INR',
-        },
-        description:
-          'Who Park (whopark.in) is a QR-based vehicle parking alert platform allowing anyone to notify a parked car owner privately without exposing phone numbers.',
-      },
-      {
-        '@type': 'FAQPage',
-        mainEntity: [
-          {
-            '@type': 'Question',
-            name: 'How can someone contact a parked car owner without their phone number?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'By scanning the Who Park QR sticker placed on the car windshield with any phone camera. It sends an instant ringtone and push alert to the owner without revealing either person’s mobile number.',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'Do people scanning a Who Park QR sticker need to download an app?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'No. Any standard smartphone camera or Google Lens opens whopark.in directly in the browser within seconds.',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'How does Who Park prevent fake or spam alerts?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Who Park enforces a strict 5-minute cooldown per vehicle and a maximum limit of 10 alerts per day per scanner.',
-            },
-          },
-        ],
-      },
-    ],
-  };
-
+}: Readonly<{
+  children: ReactNode;
+}>) {
   return (
     <html lang="en-IN">
       <head>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(JSON_LD).replaceAll('<', String.raw`\u003c`),
+          }}
         />
       </head>
-      <body className="bg-[#FFFDF0] text-black antialiased">{children}</body>
+      <body className="bg-[#FFFDF2] text-neutral-950 antialiased">
+        {children}
+      </body>
     </html>
   );
-} 
+}

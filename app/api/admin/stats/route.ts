@@ -16,8 +16,11 @@ export async function GET() {
       .select({ count: sql<number>`count(*)::int` })
       .from(users);
 
-    const [vehicleCountRes] = await db
-      .select({ count: sql<number>`count(*)::int` })
+    const [vehicleStatsRes] = await db
+      .select({
+        count: sql<number>`count(*)::int`,
+        totalDownloads: sql<number>`coalesce(sum(${vehicles.qrDownloads}), 0)::int`,
+      })
       .from(vehicles);
 
     const [qrCountRes] = await db
@@ -34,6 +37,7 @@ export async function GET() {
         fullName: users.fullName,
         email: users.email,
         phone: users.phone,
+        plan: users.plan,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -63,6 +67,7 @@ export async function GET() {
         createdAt: alertLogs.createdAt,
         tagSlug: qrTags.publicSlug,
         plateNumber: vehicles.plateNumber,
+        makeModel: vehicles.makeModel,
       })
       .from(alertLogs)
       .leftJoin(qrTags, eq(qrTags.id, alertLogs.tagId))
@@ -70,28 +75,23 @@ export async function GET() {
       .orderBy(desc(alertLogs.createdAt))
       .limit(20);
 
-    const totalQrDownloaded = recentVehicles.reduce(
-      (sum, v) => sum + (Number(v.qrDownloads) || 0),
-      0
-    );
-
     return NextResponse.json({
       success: true,
       stats: {
         totalUsers: userCountRes?.count || 0,
-        totalVehicles: vehicleCountRes?.count || 0,
+        totalVehicles: vehicleStatsRes?.count || 0,
         totalQrCreated: qrCountRes?.count || 0,
-        totalQrDownloaded,
+        totalQrDownloaded: vehicleStatsRes?.totalDownloads || 0,
         totalAlerts: alertCountRes?.count || 0,
       },
       recentUsers,
       recentVehicles,
       recentAlerts,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[ADMIN STATS ERROR]', err);
     return NextResponse.json(
-      { error: err?.message || 'Failed to load admin analytics.' },
+      { error: err instanceof Error ? err.message : 'Failed to load admin analytics.' },
       { status: 500 }
     );
   }
