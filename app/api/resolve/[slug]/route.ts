@@ -42,10 +42,9 @@ export async function GET(
       });
     }
 
-    // 3. Active sticker -> fetch linked vehicle
+    // 3. Active sticker -> return only the non-PII vehicle nickname/label
     const [vehicle] = await db
       .select({
-        plateNumber: vehicles.plateNumber,
         makeModel: vehicles.makeModel,
       })
       .from(vehicles)

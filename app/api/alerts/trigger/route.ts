@@ -13,23 +13,27 @@ const ALERT_LABELS: Record<string, string> = {
   EMERGENCY: '🚨 Urgent tow / emergency alert!',
 };
 
+const ALLOWED_ALERT_TYPES = new Set(Object.keys(ALERT_LABELS));
+
 export async function POST(req: NextRequest) {
   try {
-    const { slug, alertType } = await req.json();
+    const body = await req.json();
+    const cleanSlug = String(body.slug || '').trim();
+    const normalizedAlertType = String(body.alertType || '').trim().toUpperCase();
 
-    if (!slug || !alertType) {
+    if (!cleanSlug || !ALLOWED_ALERT_TYPES.has(normalizedAlertType)) {
       return NextResponse.json(
-        { error: 'Sticker slug and alertType are required.' },
+        { error: 'Valid sticker slug and alertType are required.' },
         { status: 400 }
       );
     }
 
-    // 1. Resolve tag + vehicle + owner plan status
+    // 1. Resolve tag + vehicle nickname + owner plan status
     const [record] = await db
       .select({
         tagId: qrTags.id,
         isEnabled: qrTags.isEnabled,
-        plateNumber: vehicles.plateNumber,
+        makeModel: vehicles.makeModel,
         ownerUserId: vehicles.userId,
         ownerPlan: users.plan,
         ownerPlanExpiresAt: users.planExpiresAt,
@@ -37,7 +41,7 @@ export async function POST(req: NextRequest) {
       .from(qrTags)
       .innerJoin(vehicles, eq(qrTags.vehicleId, vehicles.id))
       .innerJoin(users, eq(vehicles.userId, users.id))
-      .where(eq(qrTags.publicSlug, slug))
+      .where(eq(qrTags.publicSlug, cleanSlug))
       .limit(1);
 
     if (!record) {
@@ -64,7 +68,10 @@ export async function POST(req: NextRequest) {
     }
 
     const forwardedFor = req.headers.get('x-forwarded-for');
-    const scannerIp = forwardedFor ? forwardedFor.split(',')[0].trim() : 'unknown';
+    const rawIp = forwardedFor
+      ? forwardedFor.split(',')[0].trim()
+      : req.headers.get('x-real-ip')?.trim() || 'unknown';
+    const scannerIp = rawIp.slice(0, 45);
 
     // 2. Enforce 5-minute cooldown per scanner IP on this vehicle
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
@@ -117,12 +124,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Insert alert log into Neon PostgreSQL
+    // 4. Insert validated alert log into Neon PostgreSQL
     const [insertedAlert] = await db
       .insert(alertLogs)
       .values({
         tagId: record.tagId,
-        alertType,
+        alertType: normalizedAlertType,
         scannerIp,
         status: 'SENT',
       })
@@ -131,10 +138,11 @@ export async function POST(req: NextRequest) {
     // Purge alert_logs > 24h and call_sessions > 1h in background
     purgeExpiredRecords().catch((err) => console.error('[DB CLEANUP]', err));
 
-    // 5. Wake up owner's phone via Background Push even if app is closed
-    const readableMessage = ALERT_LABELS[alertType] || `Vehicle Alert: ${alertType}`;
+    // 5. Wake up owner's phone via Background Push with vehicle nickname (plate-free)
+    const vehicleLabel = record.makeModel?.trim() || 'Your Vehicle';
+    const readableMessage = ALERT_LABELS[normalizedAlertType];
     await sendPushToOwner(record.ownerUserId, {
-      title: `🚨 ${record.plateNumber} — WHO PARK ALERT`,
+      title: `🚨 ${vehicleLabel} — WHO PARK ALERT`,
       body: `${readableMessage} Tap to send a quick reply.`,
       url: '/dashboard',
     });
@@ -145,10 +153,10 @@ export async function POST(req: NextRequest) {
       cooldownSeconds: 300,
       remainingDailyPings: Math.max(10 - (dailyLogs.length + 1), 0),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Trigger alert error:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to send alert.' },
+      { error: error instanceof Error ? error.message : 'Failed to send alert.' },
       { status: 500 }
     );
   }

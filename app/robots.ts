@@ -1,7 +1,7 @@
 // src/app/robots.ts
 import type { MetadataRoute } from 'next';
 
-const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://whopark.in';
+const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://app.whopark.in';
 
 export default function robots(): MetadataRoute.Robots {
   return {
