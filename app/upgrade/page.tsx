@@ -25,6 +25,15 @@ interface RazorpayOptions {
     email: string;
     contact: string;
   };
+  method?: {
+    upi?: boolean;
+    card?: boolean;
+    netbanking?: boolean;
+    wallet?: boolean;
+  };
+  upi?: {
+    flow?: 'intent' | 'collect';
+  };
   theme: { color: string };
   handler: (response: RazorpayResponse) => Promise<void>;
   modal: { ondismiss: () => void };
@@ -158,6 +167,15 @@ export default function UpgradePage() {
           name: recipientName || orderData.user.name,
           email: recipientEmail || orderData.user.email,
           contact: recipientPhone || orderData.user.phone,
+        },
+        method: {
+          upi: true,
+          card: true,
+          netbanking: true,
+          wallet: true,
+        },
+        upi: {
+          flow: 'intent',
         },
         theme: { color: '#FACC15' },
         handler: async (response: RazorpayResponse) => {
