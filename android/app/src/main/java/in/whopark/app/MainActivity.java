@@ -17,6 +17,7 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.core.app.ActivityCompat;
@@ -51,7 +52,14 @@ public class MainActivity extends BridgeActivity {
         requestAllRequiredPermissions();
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
-            // 1. Intercept UPI deep links so Razorpay opens GPay / PhonePe / Paytm
+            // 1. Remove "; wv" from User-Agent so Razorpay enables UPI Intent inside the APK
+            WebSettings settings = this.bridge.getWebView().getSettings();
+            String defaultUa = settings.getUserAgentString();
+            if (defaultUa != null && defaultUa.contains("; wv")) {
+                settings.setUserAgentString(defaultUa.replace("; wv", ""));
+            }
+
+            // 2. Intercept UPI deep links so Razorpay opens GPay / PhonePe / Paytm
             this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -71,7 +79,7 @@ public class MainActivity extends BridgeActivity {
                 }
             });
 
-            // 2. Grant Camera & Microphone access for QR Scanner & WebRTC calls
+            // 3. Grant Camera & Microphone access for QR Scanner & WebRTC calls
             this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override
                 public void onPermissionRequest(final PermissionRequest request) {
@@ -79,7 +87,7 @@ public class MainActivity extends BridgeActivity {
                 }
             });
 
-            // 3. JavaScript bridge to receive Base64 sticker files from WebView
+            // 4. JavaScript bridge to receive Base64 sticker files from WebView
             this.bridge.getWebView().addJavascriptInterface(new Object() {
                 @JavascriptInterface
                 public void saveBase64File(String base64Data, String fileName, String mimeType) {
@@ -87,7 +95,7 @@ public class MainActivity extends BridgeActivity {
                 }
             }, "AndroidDownloader");
 
-            // 4. Handle blob:, data:, and https: sticker downloads
+            // 5. Handle blob:, data:, and https: sticker downloads
             this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                 if (url.startsWith("data:")) {
                     saveFileToDownloads(url, "whopark-sticker.png", mimetype != null ? mimetype : "image/png");
