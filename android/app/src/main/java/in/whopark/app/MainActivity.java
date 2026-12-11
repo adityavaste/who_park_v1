@@ -1,6 +1,7 @@
 package in.whopark.app;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -15,11 +16,14 @@ import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import com.getcapacitor.BridgeWebViewClient;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,10 +32,16 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class MainActivity extends BridgeActivity {
     private static boolean hasSyncedThisSession = false;
+    private static final Set<String> UPI_SCHEMES = new HashSet<>(
+            Arrays.asList("upi", "tez", "phonepe", "paytmmp", "bhim", "credpay", "amazonpay")
+    );
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -41,7 +51,27 @@ public class MainActivity extends BridgeActivity {
         requestAllRequiredPermissions();
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
-            // 1. Grant Camera & Microphone access for QR Scanner & WebRTC calls
+            // 1. Intercept UPI deep links so Razorpay opens GPay / PhonePe / Paytm
+            this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    Uri uri = request != null ? request.getUrl() : null;
+                    if (handleExternalUpiUri(uri)) {
+                        return true;
+                    }
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                    if (url != null && handleExternalUpiUri(Uri.parse(url))) {
+                        return true;
+                    }
+                    return super.shouldOverrideUrlLoading(view, url);
+                }
+            });
+
+            // 2. Grant Camera & Microphone access for QR Scanner & WebRTC calls
             this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override
                 public void onPermissionRequest(final PermissionRequest request) {
@@ -49,7 +79,7 @@ public class MainActivity extends BridgeActivity {
                 }
             });
 
-            // 2. JavaScript bridge to receive Base64 sticker files from WebView
+            // 3. JavaScript bridge to receive Base64 sticker files from WebView
             this.bridge.getWebView().addJavascriptInterface(new Object() {
                 @JavascriptInterface
                 public void saveBase64File(String base64Data, String fileName, String mimeType) {
@@ -57,7 +87,7 @@ public class MainActivity extends BridgeActivity {
                 }
             }, "AndroidDownloader");
 
-            // 3. Handle blob:, data:, and https: sticker downloads
+            // 4. Handle blob:, data:, and https: sticker downloads
             this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                 if (url.startsWith("data:")) {
                     saveFileToDownloads(url, "whopark-sticker.png", mimetype != null ? mimetype : "image/png");
@@ -84,6 +114,25 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+    }
+
+    private boolean handleExternalUpiUri(Uri uri) {
+        if (uri == null || uri.getScheme() == null) {
+            return false;
+        }
+        String scheme = uri.getScheme().toLowerCase();
+        if (!UPI_SCHEMES.contains(scheme)) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            showToast("No UPI app found on this device to complete payment.");
+        } catch (Exception e) {
+            showToast("Could not open UPI app: " + e.getMessage());
+        }
+        return true;
     }
 
     private void requestAllRequiredPermissions() {
